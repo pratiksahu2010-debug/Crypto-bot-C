@@ -12,6 +12,7 @@ from pathlib import Path
 import pandas as pd
 
 from backtest import BacktestConfig, run_backtest
+from indicators import validate_frame
 
 
 def metrics(trades):
@@ -62,7 +63,8 @@ def main():
     if missing:
         raise SystemExit(f"CSV missing columns: {sorted(missing)}")
     frame["open_time"]=pd.to_datetime(frame["open_time"],utc=True,errors="coerce")
-    frame=frame.dropna(subset=["open_time"]).sort_values("open_time").drop_duplicates("open_time",keep="last")
+    frame=frame.dropna(subset=["open_time"])
+    frame=validate_frame(frame)
     split_idx=int(len(frame)*args.train_fraction)
     if split_idx<100 or len(frame)-split_idx<100:
         raise SystemExit("Need at least 100 candles in both chronological train and test sections")
