@@ -136,7 +136,7 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
             out.append(_result("C2",symbol,direction,row,f"equal-pivot sweep and reclaim within {settings.c2_reclaim_bars} completed candles",plan,score_components=components,
                 level=level,pivots=[a,b],sweep_bar=int(sweep_time),overshoot_atr=overshoot/row.atr14))
     # C3: breakout close must be outside the 20 bars BEFORE the breakout candle.
-    lower_j=max(settings.c3_range_lookback-1,i-settings.c3_reentry_bars)
+    lower_j=max(settings.c3_range_lookback,i-settings.c3_reentry_bars)
     for j in range(i-1,lower_j-1,-1):
         range_df=df.iloc[j-settings.c3_range_lookback:j]
         if len(range_df)<settings.c3_range_lookback: continue
