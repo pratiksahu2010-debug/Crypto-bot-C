@@ -229,7 +229,7 @@ class CoinDCXFeed:
         while True:
             try:
                 if not self.sio.connected:
-                    await self.sio.connect(WS_URL,transports=["websocket"],wait_timeout=20)
+                    await self.sio.connect(WS_URL,transports=["websocket"])
                 await self.sio.wait()
                 delay=1
             except asyncio.CancelledError:
