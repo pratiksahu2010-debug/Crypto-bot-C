@@ -19,9 +19,11 @@ def extract_price_map(payload):
 
 def extract_instrument_info(payload):
     info=payload
-    for key in ("instrument","data"):
-        if isinstance(info,dict) and isinstance(info.get(key),dict):
-            info=info[key]
+    while isinstance(info,dict):
+        nested=next((info[key] for key in ("instrument","data")
+                     if isinstance(info.get(key),dict)),None)
+        if nested is None: break
+        info=nested
     return info if isinstance(info,dict) else {}
 
 async def build(limit: int, minimum: float):
