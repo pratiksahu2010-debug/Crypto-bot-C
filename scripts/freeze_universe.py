@@ -12,22 +12,36 @@ async def build(limit: int, minimum: float):
         a=await client.get(ACTIVE,params=[("margin_currency_short_name[]","USDT")]); a.raise_for_status()
         p=await client.get(PRICES); p.raise_for_status()
         active=a.json()
-        prices=p.json().get("prices",{})
+        price_payload=p.json()
+        prices=price_payload.get("prices")
+        if not isinstance(prices,dict):
+            prices=price_payload.get("data",price_payload)
+        if isinstance(prices,dict) and isinstance(prices.get("prices"),dict):
+            prices=prices["prices"]
+        if not isinstance(prices,dict):
+            raise RuntimeError("CoinDCX current-prices response did not contain an instrument map")
         sem=asyncio.Semaphore(10)
         async def valid_perpetual(pair):
             async with sem:
                 try:
                     r=await client.get(INSTRUMENT,params={"pair":pair,"margin_currency_short_name":"USDT"})
                     r.raise_for_status()
-                    info=r.json().get("instrument",{})
+                    payload=r.json()
+                    info=payload
+                    for key in ("instrument","data"):
+                        if isinstance(info,dict) and isinstance(info.get(key),dict):
+                            info=info[key]
                     return (info.get("status")=="active" and info.get("kind")=="perpetual"
                         and info.get("margin_currency_short_name")=="USDT"
                         and info.get("exit_only") is False and info.get("pair")==pair)
                 except Exception:
                     return False
         candidates=[]
-        for pair in active if isinstance(active,list) else []:
+        if not isinstance(active,list):
+            raise RuntimeError("CoinDCX active-instruments response was not a list")
+        for pair in active:
             item=prices.get(pair,{})
+            if not isinstance(item,dict): continue
             try:
                 volume=float(item.get("v",0)); last=float(item.get("ls",0))
                 notional_proxy=volume*last
