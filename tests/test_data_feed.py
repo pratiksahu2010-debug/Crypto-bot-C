@@ -17,3 +17,11 @@ def test_missing_close_time_uses_five_minute_boundary():
     row=normalize_candle_payload("B-BTC_USDT",{**BASE,"open_time":1705514400})
     assert row["close_time"].timestamp()==1705514699.999
     assert row["open_time"].tzinfo==timezone.utc
+
+def test_extracts_official_futures_candlestick_array_envelope():
+    from data_feed import extract_candle_items
+    item={**BASE,"open_time":1705514400,"close_time":1705514699.999,"pair":"B-BTC_USDT","duration":"5m"}
+    items,channel=extract_candle_items({"data":[item],"channel":"B-BTC_USDT_5m-futures","pr":"futures"})
+    assert len(items)==1
+    assert items[0]["pair"]=="B-BTC_USDT"
+    assert channel=="B-BTC_USDT_5m-futures"
