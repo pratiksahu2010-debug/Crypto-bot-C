@@ -92,6 +92,8 @@ class Store:
                             net+=leg(t2,remaining); remaining=0; status="T2"; exit_price=t2
                         elif bars>=8:
                             net+=leg(close,remaining); remaining=0; status="TIME"; exit_price=close
+                    elif bars>=8:
+                        net+=leg(close,remaining); remaining=0; status="TIME"; exit_price=close
                 else:
                     be_hit=(low<=current_stop) if direction=="LONG" else (high>=current_stop)
                     if be_hit:
