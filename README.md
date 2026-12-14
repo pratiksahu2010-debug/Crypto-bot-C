@@ -10,6 +10,7 @@ Standalone signal-only implementation of the Bot C C1–C4 strategy specificatio
 - UTC timestamps; no fabricated candles or live-bar look-ahead.
 - Four independent engines: C1 key-level sweep/reclaim, C2 equal-high/low sweep, C3 false breakout/breakdown, C4 RSI divergence plus mandatory structure shift.
 - Neon PostgreSQL persistence, Telegram send-only alert delivery, signed feedback, signal outcome tracking, backtesting and Render deployment. The alert worker is event-driven: it loads pending alerts at startup, wakes on new signals, and sleeps until the next retry instead of polling Neon every few seconds.
+- Optional context: signed 5-minute taker-volume delta from CoinDCX futures trades for the top 25 frozen-universe symbols by default, nearby fully completed 1-hour highs/lows derived from 12 completed 5-minute candles, and a BTC 5-minute EMA9/EMA21 opposition warning. These are supporting evidence/warnings only; missing context never blocks a qualifying engine signal.
 - No order placement, no Bot A/B engine, no cross-engine suppression.
 
 ## CoinDCX integration
@@ -20,7 +21,7 @@ The feed uses CoinDCX's public futures endpoints and Socket.IO futures channels:
 - Historical 5-minute futures candles: `/market_data/candlesticks` with `resolution=5` and `pcode=f`.
 - Live candle channel: `{pair}_5m-futures`, event `candlestick`.
 
-The live adapter waits until each candle's close timestamp before passing it to the engines, validates OHLCV and timeframe, deduplicates completed candle events, and resubscribes after Socket.IO reconnects. Historical candles are sorted, deduplicated and filtered to completed 5-minute bars.
+The live adapter waits until each candle's close timestamp plus a short finalization grace before passing it to the engines, respects the exchange's final-candle flag when supplied, validates OHLCV and timeframe, deduplicates completed candle events, and resubscribes after Socket.IO reconnects. Historical candles are sorted, deduplicated and filtered to completed 5-minute bars. Futures trade events are signed into per-candle taker-volume delta (buyer-taker positive, seller-taker negative); this is an optional 5-minute delta proxy, not a tick-perfect cumulative CVD history. Trade subscriptions are bounded by `TAKER_DELTA_SYMBOL_LIMIT` (default 25) to protect the Render free instance; BTC context is included when enabled.
 
 Official reference: https://docs.coindcx.com/
 
@@ -32,11 +33,11 @@ Install dependencies, then run once:
 python scripts/freeze_universe.py --limit 100 --min-volume-notional-usdt 1000000 --output universe.txt
 ```
 
-You can run the same one-time generator locally or from GitHub Actions: open **Actions → Freeze CoinDCX USDT perpetual universe → Run workflow**. Download the `frozen-usdt-perpetual-universe` artifact and commit its reviewed `universe.txt` into this repository. The workflow is manual only; it does not refresh the list on a schedule.
+The development branch also runs the freezer once when the freezer script/workflow is first changed and commits the generated `universe.txt` plus `universe_liquidity.csv` to that branch. The manual **Actions → Freeze CoinDCX USDT perpetual universe → Run workflow** entry remains available for an explicitly requested refresh. There is no scheduled daily refresh.
 
 The freezer:
 1. Reads the active USDT futures list.
-2. Uses CoinDCX's 24-hour base-asset volume `v` multiplied by last price `ls` as an estimated notional-turnover proxy.
+2. Reads the CoinDCX current-price map (direct or wrapped response shape) and uses its 24-hour base-asset volume `v` multiplied by last price `ls` as an estimated notional-turnover proxy.
 3. Verifies each candidate's instrument status, perpetual kind and USDT margin currency.
 4. Sorts by the proxy, applies the configured floor and writes `universe.txt` plus `universe_liquidity.csv`.
 5. Never pads the list. If fewer than 100 pass, the universe remains smaller.
@@ -94,7 +95,8 @@ CI runs compilation and tests on pushes and pull requests, then packages the tes
 - Same-time-slot RVOL uses a vectorized rolling baseline of prior observations only.
 - C1–C4 are evaluated independently; a qualifying engine result is not dropped because another engine fired.
 - Score components are explicit in each signal diagnostic. The default mandatory engine-setup score is 7/10; one supporting-evidence vote can add 1 point. These weights are configurable starting values, not empirically optimized weights. The default alert threshold is 7/10.
-- The default session-high/low proxy is the current UTC calendar-day high/low because the source specification does not name session windows. CVD/taker-delta and nearby 1-hour-level confirmations are not fabricated; they remain optional data integrations not yet implemented. BTC-opposition warnings are also not yet implemented.
+- The default session-high/low proxy is the current UTC calendar-day high/low because the source specification does not name session windows. Session highs/lows are captured as they existed immediately before the candidate sweep candle, so the sweep candle cannot move its own reference level.
+- Optional 5-minute taker-delta flips are sourced from actual futures trade events for the bounded subscribed symbols; missing historical or unsubscribed-symbol deltas remain null and never get fabricated. Optional 1-hour levels are built only from full hours containing all twelve completed 5-minute candles; the default proximity threshold is 0.25 ATR and is configurable. BTC opposition is a warning only and is attached only when BTC and the signal candle timestamps align exactly. It never vetoes or suppresses a signal.
 - Recent 80-bar 5m gaps block new engine evaluation. During outcome recovery, open signals spanning a missing-candle interval are marked `DATA_GAP` (unknown), and are excluded from win-rate/expectancy calculations rather than being assigned a fabricated result.
 - Stops are beyond the sweep extreme by 0.1 ATR, with a default maximum stop distance of 1.5 ATR. T1 is the documented reference-range midpoint, 50% is taken there, stop moves to breakeven, T2 is the opposite reference-range edge, and the time stop is eight completed candles.
 - C3 measures its consolidation range from the 20 candles strictly before the breakout candle; the breakout candle itself is excluded from the range.
