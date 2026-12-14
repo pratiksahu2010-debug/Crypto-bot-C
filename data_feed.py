@@ -43,8 +43,9 @@ class CoinDCXFeed:
                         "close_time":close_dt,"open":float(data["open"]),"high":float(data["high"]),
                         "low":float(data["low"]),"close":float(data["close"]),"volume":float(data["volume"])}
                 key=(symbol,candle["open_time"].isoformat())
-                if self.last_event.get(key)==candle["close"]: return
-                self.last_event[key]=candle["close"]
+                fingerprint=(candle["open"],candle["high"],candle["low"],candle["close"],candle["volume"])
+                if self.last_event.get(key)==fingerprint: return
+                self.last_event[key]=fingerprint
                 await self.on_closed_candle(candle)
             except Exception:
                 log.exception("Rejected malformed/stale CoinDCX candle payload")
