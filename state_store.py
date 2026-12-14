@@ -42,6 +42,8 @@ class Store:
               WHERE id=$1""",queue_id,error[:1000])
     async def save_feedback(self, signal_id: str, value: str):
         async with self.pool.acquire() as c:
+            row=await c.fetchrow("SELECT engine,symbol,direction FROM signals WHERE signal_id=$1",signal_id)
+            if not row: return None
             await c.execute("""INSERT INTO feedback(signal_id,value) VALUES($1,$2)
               ON CONFLICT(signal_id) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()""",signal_id,value)
-            return await c.fetchrow("SELECT engine,symbol,direction FROM signals WHERE signal_id=$1",signal_id)
+            return row
