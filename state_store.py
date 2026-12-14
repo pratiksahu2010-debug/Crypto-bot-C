@@ -14,11 +14,15 @@ class Store:
         self.memory_signals={}
         self.memory_queue={}
         self.memory_delivered=set()
+        self.retry_after=0.0
     async def connect(self):
         await self.ensure_connected()
     async def ensure_connected(self):
         if self.pool: return True
         if not self.dsn: return False
+        now=time.monotonic()
+        if now<self.retry_after: return False
+        self.retry_after=now+10.0
         pool=None
         try:
             pool=await asyncpg.create_pool(self.dsn,min_size=1,max_size=4,command_timeout=15,ssl="require")
@@ -26,6 +30,7 @@ class Store:
                 await c.execute(open("schema.sql",encoding="utf-8").read())
             self.pool=pool
             await self._flush_memory()
+            self.retry_after=0.0
             log.info("Neon PostgreSQL connected")
             return True
         except Exception as exc:
@@ -79,6 +84,7 @@ class Store:
             except Exception as exc:
                 log.exception("Neon write failed; buffering signal in memory: %s",exc)
                 self.pool=None
+                self.retry_after=time.monotonic()+10.0
         if signal_id in self.memory_signals: return False
         self.memory_signals[signal_id]=record
         self.memory_queue[signal_id]={"payload":payload,"attempts":0,"next_attempt":0.0,"delivered":False,"last_error":None}
@@ -93,6 +99,7 @@ class Store:
             except Exception as exc:
                 log.warning("Neon queue read failed; falling back to memory queue: %s",exc)
                 self.pool=None
+                self.retry_after=time.monotonic()+10.0
         now=time.monotonic()
         rows=[{"id":"mem:"+sid,"signal_id":sid,"payload":q["payload"]}
               for sid,q in self.memory_queue.items() if not q["delivered"] and q["next_attempt"]<=now]
@@ -110,6 +117,7 @@ class Store:
             except Exception as exc:
                 log.warning("Could not persist delivery mark; retaining it in memory: %s",exc)
                 self.pool=None
+                self.retry_after=time.monotonic()+10.0
                 if signal_id: self.memory_delivered.add(signal_id)
     async def mark_failed(self, queue_id, error: str):
         if str(queue_id).startswith("mem:"):
@@ -127,6 +135,7 @@ class Store:
             except Exception as exc:
                 log.warning("Could not persist retry schedule: %s",exc)
                 self.pool=None
+                self.retry_after=time.monotonic()+10.0
     async def save_feedback(self, signal_id: str, value: str):
         if not await self.ensure_connected(): return None
         async with self.pool.acquire() as c:
