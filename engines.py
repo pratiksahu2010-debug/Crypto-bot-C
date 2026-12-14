@@ -59,25 +59,25 @@ def evaluate_symbol(symbol: str, raw: pd.DataFrame) -> list[EngineResult]:
     levels=_levels(df,i)
     sweep_start=max(0,i-2)
     for name,(level,range_low,range_high) in levels.items():
-        for direction in ("LONG","SHORT"):
-            reclaim=(row.close>level) if direction=="LONG" else (row.close<level)
-            if not reclaim: continue
-            sweep_candidates=[]
-            for j in range(sweep_start,i+1):
-                bar=df.iloc[j]
-                swept=(bar.low<level) if direction=="LONG" else (bar.high>level)
-                if not swept: continue
-                candle_range=max(float(bar.high-bar.low),1e-12)
-                wick=(min(bar.open,bar.close)-bar.low) if direction=="LONG" else (bar.high-max(bar.open,bar.close))
-                if float(wick)/candle_range>=0.50: sweep_candidates.append(j)
-            if not sweep_candidates: continue
-            first=sweep_candidates[-1]
-            extreme=float(df.low.iloc[first:i+1].min() if direction=="LONG" else df.high.iloc[first:i+1].max())
-            if _strong_trend_veto(df,i,direction): continue
-            plan=build_plan(direction,float(row.close),extreme,float(row.atr14),range_low,range_high)
-            if plan:
-                out.append(_result("C1",symbol,direction,row,f"{name} sweep and reclaim within three completed candles",plan,
-                    level=level,sweep_bar=first,reclaim_bars=i-first+1,wick_ratio=float((min(df.open.iloc[first],df.close.iloc[first])-df.low.iloc[first] if direction=="LONG" else df.high.iloc[first]-max(df.open.iloc[first],df.close.iloc[first])))/max(float(df.high.iloc[first]-df.low.iloc[first]),1e-12),rvol=float(row.rvol) if np.isfinite(row.rvol) else None))
+        direction = "SHORT" if name.endswith("H") else "LONG"
+        reclaim=(row.close>level) if direction=="LONG" else (row.close<level)
+        if not reclaim: continue
+        sweep_candidates=[]
+        for j in range(sweep_start,i+1):
+            bar=df.iloc[j]
+            swept=(bar.low<level) if direction=="LONG" else (bar.high>level)
+            if not swept: continue
+            candle_range=max(float(bar.high-bar.low),1e-12)
+            wick=(min(bar.open,bar.close)-bar.low) if direction=="LONG" else (bar.high-max(bar.open,bar.close))
+            if float(wick)/candle_range>=0.50: sweep_candidates.append(j)
+        if not sweep_candidates: continue
+        first=sweep_candidates[-1]
+        extreme=float(df.low.iloc[first:i+1].min() if direction=="LONG" else df.high.iloc[first:i+1].max())
+        if _strong_trend_veto(df,i,direction): continue
+        plan=build_plan(direction,float(row.close),extreme,float(row.atr14),range_low,range_high)
+        if plan:
+            out.append(_result("C1",symbol,direction,row,f"{name} sweep and reclaim within three completed candles",plan,
+                level=level,sweep_bar=first,reclaim_bars=i-first+1,wick_ratio=float((min(df.open.iloc[first],df.close.iloc[first])-df.low.iloc[first] if direction=="LONG" else df.high.iloc[first]-max(df.open.iloc[first],df.close.iloc[first])))/max(float(df.high.iloc[first]-df.low.iloc[first]),1e-12),rvol=float(row.rvol) if np.isfinite(row.rvol) else None))
     # C2: confirmed equal pivots; sweep may occur on any of the last three completed bars.
     start=max(0,i-50)
     for col,direction in (("pivot_low","LONG"),("pivot_high","SHORT")):
