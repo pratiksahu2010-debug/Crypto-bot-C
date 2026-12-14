@@ -42,6 +42,9 @@ class CoinDCXFeed:
         self.on_closed_candle=on_closed_candle
         self.sio=socketio.AsyncClient(reconnection=True,reconnection_attempts=0,reconnection_delay=1,reconnection_delay_max=30)
         self.last_event={}
+        self.pending_candles={}
+        self.close_tasks={}
+        self.last_event_at={}
         self._register()
     def _register(self):
         @self.sio.event
@@ -58,21 +61,51 @@ class CoinDCXFeed:
             for item in items:
                 try:
                     if not isinstance(item,dict): continue
+                    if not channel.endswith("_5m-futures"): continue
                     symbol=str(item.get("pair") or item.get("instrument") or channel.split("_5m")[0]).upper()
                     if symbol not in self.symbols: continue
-                    duration=str(item.get("duration") or item.get("i") or "5m").lower()
+                    duration=str(item.get("duration") or item.get("i") or "").lower()
                     if duration not in {"5m","5"}: continue
                     candle=normalize_candle_payload(symbol,item)
-                    close_dt=candle["close_time"]
-                    if close_dt.timestamp()>time.time()+2: continue
-                    if time.time()-close_dt.timestamp()>settings.max_candle_age_seconds: continue
-                    key=(symbol,candle["open_time"].isoformat())
-                    fingerprint=(candle["open"],candle["high"],candle["low"],candle["close"],candle["volume"])
-                    if self.last_event.get(key)==fingerprint: continue
-                    self.last_event[key]=fingerprint
-                    await self.on_closed_candle(candle)
+                    await self._queue_until_closed(candle)
                 except Exception:
-                    log.exception("Rejected malformed/stale CoinDCX futures candle item")
+                    log.exception("Rejected malformed CoinDCX futures candle item")
+    async def _queue_until_closed(self,candle):
+        symbol=candle["symbol"]
+        key=(symbol,candle["open_time"].isoformat())
+        self.pending_candles[key]=candle
+        delay=candle["close_time"].timestamp()-time.time()
+        if delay>0:
+            if key not in self.close_tasks:
+                self.close_tasks[key]=asyncio.create_task(self._finalize_after_close(key,delay+0.05))
+            return
+        task=self.close_tasks.pop(key,None)
+        if task and task is not asyncio.current_task():
+            task.cancel()
+        await self._finalize_pending(key)
+    async def _finalize_after_close(self,key,delay):
+        try:
+            await asyncio.sleep(max(0.0,delay))
+            await self._finalize_pending(key)
+        except asyncio.CancelledError:
+            raise
+        finally:
+            self.close_tasks.pop(key,None)
+    async def _finalize_pending(self,key):
+        candle=self.pending_candles.pop(key,None)
+        if candle is None: return
+        close_ts=candle["close_time"].timestamp()
+        if close_ts>time.time()+0.1: return
+        if time.time()-close_ts>settings.max_candle_age_seconds: return
+        fingerprint=(candle["open"],candle["high"],candle["low"],candle["close"],candle["volume"])
+        if self.last_event.get(key)==fingerprint: return
+        self.last_event[key]=fingerprint
+        self.last_event_at[candle["symbol"]]=time.time()
+        if len(self.last_event)>5000:
+            cutoff=candle["open_time"].timestamp()-2*86400
+            self.last_event={k:v for k,v in self.last_event.items()
+                             if datetime.fromisoformat(k[1]).timestamp()>=cutoff}
+        await self.on_closed_candle(candle)
     async def backfill(self,symbol: str,limit: int=500) -> pd.DataFrame:
         end=int(time.time())
         start=end-limit*300
@@ -90,6 +123,10 @@ class CoinDCXFeed:
         unit="ms" if raw_time.dropna().median()>10**12 else "s"
         frame["open_time"]=pd.to_datetime(raw_time,unit=unit,utc=True,errors="coerce")
         frame=frame.dropna(subset=["open_time"])
+        for col in ("open","high","low","close","volume"):
+            frame[col]=pd.to_numeric(frame[col],errors="coerce")
+        frame=frame.dropna(subset=["open","high","low","close","volume"])
+        frame=frame.sort_values("open_time").drop_duplicates("open_time",keep="last").reset_index(drop=True)
         now=pd.Timestamp.now(tz="UTC")
         frame=frame[frame.open_time+pd.Timedelta(minutes=5)<=now]
         return frame[["open_time","open","high","low","close","volume"]].tail(limit).reset_index(drop=True)
@@ -108,4 +145,10 @@ class CoinDCXFeed:
                 await asyncio.sleep(delay)
                 delay=min(delay*2,30)
     async def close(self):
+        for task in list(self.close_tasks.values()):
+            task.cancel()
+        if self.close_tasks:
+            await asyncio.gather(*self.close_tasks.values(),return_exceptions=True)
+        self.close_tasks.clear()
+        self.pending_candles.clear()
         if self.sio.connected: await self.sio.disconnect()
