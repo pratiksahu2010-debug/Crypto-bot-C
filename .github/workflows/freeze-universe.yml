@@ -49,7 +49,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add universe.txt universe_liquidity.csv
+          git add -f universe.txt universe_liquidity.csv
           if git diff --cached --quiet; then
             echo "Frozen universe is already current; no commit required."
           else
