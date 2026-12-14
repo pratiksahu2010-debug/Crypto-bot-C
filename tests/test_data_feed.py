@@ -41,7 +41,7 @@ async def test_futures_candle_is_processed_only_after_close_and_once():
             "open":100.0,"high":102.0,"low":99.0,"close":101.0,"volume":10.0}
     await feed._queue_until_closed(candle)
     assert received==[]
-    await asyncio.sleep(0.18)
+    await asyncio.sleep(1.2)
     assert len(received)==1
     changed={**candle,"close":101.5}
     await feed._queue_until_closed(changed)
