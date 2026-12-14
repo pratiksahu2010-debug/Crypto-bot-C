@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 import pandas as pd
-from engines import evaluate_symbol
+from engines import evaluate_prepared_symbol
+from indicators import add_indicators, same_time_slot_rvol
 
 @dataclass
 class BacktestConfig:
@@ -16,11 +17,13 @@ def _leg_return(entry: float, exit_price: float, direction: str, fraction: float
 def run_backtest(symbol: str, candles: pd.DataFrame, config: BacktestConfig | None=None):
     """Chronological replay: signal at completed close, fill next open, stop-first intrabar."""
     cfg=config or BacktestConfig()
+    candles=add_indicators(candles)
+    candles["rvol"]=same_time_slot_rvol(candles)
     trades=[]
     seen=set()
     for i in range(80,len(candles)-1):
-        prefix=candles.iloc[:i+1].copy()
-        for signal in evaluate_symbol(symbol,prefix):
+        prefix=candles.iloc[:i+1]
+        for signal in evaluate_prepared_symbol(symbol,prefix):
             event=(signal.engine,signal.direction,signal.candle_time)
             if event in seen: continue
             seen.add(event)
