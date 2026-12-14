@@ -7,6 +7,7 @@ import pandas as pd
 from config import settings
 from data_feed import CoinDCXFeed
 from engines import evaluate_symbol
+from indicators import recent_gap_reason
 from feedback import verify
 from state_store import Store
 from telegram_alerts import Telegram
@@ -16,7 +17,7 @@ logging.basicConfig(level=getattr(logging,settings.log_level.upper(),logging.INF
                     format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log=logging.getLogger("bot-c")
 runtime={"store":None,"telegram":None,"feed":None,"task":None,"queue_task":None,"monitor_task":None,
-         "frames":{},"symbols":[],"last_candle":{},"feed_error":None,"started":False}
+         "frames":{},"symbols":[],"last_candle":{},"symbol_errors":{},"feed_error":None,"started":False}
 
 async def _dispatch_candle(candle):
     symbol=candle["symbol"]
@@ -26,10 +27,13 @@ async def _dispatch_candle(candle):
         try:
             frame=await runtime["feed"].backfill(symbol,settings.candle_history)
             if len(frame)<80:
-                log.warning("Symbol %s remains unavailable: insufficient recovered history",symbol)
+                reason=f"insufficient recovered history: {len(frame)} candles"
+                runtime["symbol_errors"][symbol]=reason
+                log.warning("Symbol %s remains unavailable: %s",symbol,reason)
                 return
             runtime["frames"][symbol]=frame
-        except Exception:
+        except Exception as exc:
+            runtime["symbol_errors"][symbol]=f"historical backfill failed: {exc}"
             log.exception("Symbol %s remains unavailable: retrying history recovery on a later candle",symbol)
             return
     if not frame.empty:
@@ -43,15 +47,21 @@ async def _dispatch_candle(candle):
                 refreshed=await runtime["feed"].backfill(symbol,settings.candle_history)
                 if len(refreshed)>=80: frame=refreshed
                 else:
-                    log.error("Symbol %s paused: gap recovery returned insufficient history",symbol)
+                    reason=f"gap recovery returned insufficient history: {len(refreshed)} candles"
+                    runtime["symbol_errors"][symbol]=reason
+                    log.error("Symbol %s paused: %s",symbol,reason)
                     return
-            except Exception:
+            except Exception as exc:
+                runtime["symbol_errors"][symbol]=f"gap recovery failed: {exc}"
                 log.exception("Symbol %s paused: gap recovery failed",symbol)
                 return
     frame=pd.concat([frame,pd.DataFrame([row])],ignore_index=True)
     frame=frame.drop_duplicates("open_time",keep="last").sort_values("open_time").tail(settings.candle_history).reset_index(drop=True)
     runtime["frames"][symbol]=frame
     runtime["last_candle"][symbol]=candle["close_time"]
+    gap_reason=recent_gap_reason(frame,80)
+    if gap_reason: runtime["symbol_errors"][symbol]=gap_reason
+    else: runtime["symbol_errors"].pop(symbol,None)
     try:
         try:
             await runtime["store"].recover_history(symbol,frame)
@@ -138,10 +148,15 @@ async def lifespan(app: FastAPI):
                     frame=await feed.backfill(symbol,settings.candle_history)
                     if len(frame)>=80:
                         runtime["frames"][symbol]=frame
+                        gap_reason=recent_gap_reason(frame,80)
+                        if gap_reason: runtime["symbol_errors"][symbol]=gap_reason
                         await runtime["store"].recover_history(symbol,frame)
                         runtime["last_candle"][symbol]=pd.Timestamp(frame.open_time.iloc[-1]).to_pydatetime()+pd.Timedelta(minutes=5)
-                    else: log.warning("Symbol %s not evaluated: only %s historical candles",symbol,len(frame))
+                    else:
+                        runtime["symbol_errors"][symbol]=f"insufficient startup history: {len(frame)} candles"
+                        log.warning("Symbol %s not evaluated: only %s historical candles",symbol,len(frame))
                 except Exception as exc:
+                    runtime["symbol_errors"][symbol]=f"startup history backfill failed: {exc}"
                     log.error("Symbol %s not evaluated: historical backfill failed: %s",symbol,exc)
         await asyncio.gather(*(load_history(symbol) for symbol in symbols))
         runtime["queue_task"]=asyncio.create_task(_queue_worker())
@@ -181,7 +196,7 @@ async def health():
             "feed_connected":feed_connected,
             "feed_last_connected_utc":runtime["feed"].last_connected_at.isoformat() if runtime["feed"] and runtime["feed"].last_connected_at else None,
             "last_candle_utc":{k:v.isoformat() for k,v in runtime["last_candle"].items()},
-            "stale_symbols":sorted(stale),
+            "stale_symbols":sorted(stale),"unevaluable_symbols":dict(runtime["symbol_errors"]),
             "feed_error":runtime["feed"].last_error if runtime["feed"] else runtime["feed_error"]}
 @app.get("/stats")
 async def stats():
