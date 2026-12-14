@@ -23,6 +23,22 @@ async def _dispatch_candle(candle):
     frame=runtime["frames"].get(symbol)
     row={k:candle[k] for k in ("open_time","open","high","low","close","volume")}
     if frame is None: return
+    if not frame.empty:
+        previous=pd.Timestamp(frame.open_time.iloc[-1])
+        current=pd.Timestamp(candle["open_time"])
+        delta=current-previous
+        if delta<=pd.Timedelta(0): return
+        if delta!=pd.Timedelta(minutes=5):
+            log.warning("Candle gap for %s: %s; refreshing historical candles without fabricating bars",symbol,delta)
+            try:
+                refreshed=await runtime["feed"].backfill(symbol,settings.candle_history)
+                if len(refreshed)>=80: frame=refreshed
+                else:
+                    log.error("Symbol %s paused: gap recovery returned insufficient history",symbol)
+                    return
+            except Exception:
+                log.exception("Symbol %s paused: gap recovery failed",symbol)
+                return
     frame=pd.concat([frame,pd.DataFrame([row])],ignore_index=True)
     frame=frame.drop_duplicates("open_time",keep="last").sort_values("open_time").tail(settings.candle_history).reset_index(drop=True)
     runtime["frames"][symbol]=frame
