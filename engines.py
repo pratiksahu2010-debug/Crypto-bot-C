@@ -5,7 +5,17 @@ from models import EngineResult
 from trade_manager import build_plan
 
 def _result(engine, symbol, direction, row, reason, plan, **diag):
-    return EngineResult(engine, symbol, direction, row.open_time, reason, 7.0, plan, diag)
+    def safe(value):
+        try:
+            return float(value) if np.isfinite(value) else None
+        except (TypeError,ValueError):
+            return None
+    diagnostics={"atr14":safe(row.atr14),"ema9":safe(row.ema9),"ema21":safe(row.ema21),
+                 "ema50":safe(row.ema50),"adx14":safe(row.adx14),"plus_di":safe(row.plus_di),
+                 "minus_di":safe(row.minus_di),"rsi14":safe(row.rsi14),
+                 "vwap_utc":safe(row.vwap_utc),"rvol":safe(row.rvol) if "rvol" in row else None}
+    diagnostics.update(diag)
+    return EngineResult(engine, symbol, direction, row.open_time, reason, 7.0, plan, diagnostics)
 
 def _levels(df: pd.DataFrame, idx: int) -> dict[str, tuple[float, float, float]]:
     prior = df.iloc[:idx].copy()
@@ -120,8 +130,11 @@ def evaluate_symbol(symbol: str, raw: pd.DataFrame) -> list[EngineResult]:
                 else: continue
                 if _strong_trend_veto(df,i,direction): break
                 plan=build_plan(direction,float(row.close),extreme,float(row.atr14),lo,hi)
+                breakout_rvol=float(df.rvol.iloc[j]) if np.isfinite(df.rvol.iloc[j]) else None
+                prior_rvol=float(df.rvol.iloc[j-1]) if j>0 and np.isfinite(df.rvol.iloc[j-1]) else None
+                weak_volume=(breakout_rvol is not None and breakout_rvol<1.3) or (breakout_rvol is not None and prior_rvol is not None and breakout_rvol<prior_rvol)
                 if plan: out.append(_result("C3",symbol,direction,row,"false breakout re-entry within two completed candles",plan,
-                    range_high=hi,range_low=lo,breakout_bar=j,rvol=float(row.rvol) if np.isfinite(row.rvol) else None))
+                    range_high=hi,range_low=lo,breakout_bar=j,breakout_rvol=breakout_rvol,weak_breakout_volume=weak_volume))
                 break
     # C4: confirmed price/RSI divergence and a close through intervening structure.
     highs=_pivot_indices(df.iloc[:i],"pivot_high")
