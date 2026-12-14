@@ -104,6 +104,27 @@ class Store:
         pending=[(sid,q) for sid,q in self.memory_queue.items() if not q["delivered"] and q["next_attempt"]<=now]
         pending.sort(key=lambda item:item[1].get("created_at",0.0),reverse=True)
         return [{"id":"mem:"+sid,"signal_id":sid,"payload":q["payload"]} for sid,q in pending[:limit]]
+
+    async def next_retry_delay(self):
+        """Return seconds until the next durable/volatile retry; None means no queued work."""
+        now=time.monotonic()
+        memory=[max(0.0,q["next_attempt"]-now) for q in self.memory_queue.values() if not q["delivered"]]
+        if self.pool:
+            try:
+                async with self.pool.acquire() as c:
+                    delay=await c.fetchval("""SELECT EXTRACT(EPOCH FROM (MIN(next_attempt_at)-NOW()))
+                      FROM alert_queue WHERE delivered_at IS NULL""")
+                if delay is None:
+                    return min(memory) if memory else None
+                values=[max(0.0,float(delay))]+memory
+                return min(values)
+            except Exception as exc:
+                log.warning("Could not inspect next durable alert retry: %s",exc)
+                self.pool=None
+                self.retry_after=time.monotonic()+10.0
+        if memory: return min(min(memory),60.0)
+        return 60.0
+
     async def mark_delivered(self, queue_id, signal_id=None):
         if str(queue_id).startswith("mem:"):
             sid=str(queue_id)[4:]
