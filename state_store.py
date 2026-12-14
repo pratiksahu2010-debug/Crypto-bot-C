@@ -236,7 +236,7 @@ class Store:
         previous=None
         for row in frame.itertuples(index=False):
             open_time=row.open_time.to_pydatetime() if hasattr(row.open_time,"to_pydatetime") else row.open_time
-            if previous is not None and open_time-previous>timedelta(minutes=5):
+            if previous is not None and open_time-previous!=timedelta(minutes=5):
                 await self.mark_data_gap(symbol,open_time)
                 async with self.pool.acquire() as c:
                     first=await c.fetchval("SELECT MIN(COALESCE(last_processed_candle,candle_time)) FROM signals WHERE symbol=$1 AND status='OPEN'",symbol)
