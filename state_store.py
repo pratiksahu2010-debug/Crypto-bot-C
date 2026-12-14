@@ -233,6 +233,13 @@ class Store:
         async with self.pool.acquire() as c:
             first=await c.fetchval("SELECT MIN(COALESCE(last_processed_candle,candle_time)) FROM signals WHERE symbol=$1 AND status='OPEN'",symbol)
         if first is None: return
+        frame_start=frame.open_time.iloc[0]
+        frame_start=frame_start.to_pydatetime() if hasattr(frame_start,"to_pydatetime") else frame_start
+        if first<frame_start:
+            await self.mark_data_gap(symbol,frame_start)
+            async with self.pool.acquire() as c:
+                first=await c.fetchval("SELECT MIN(COALESCE(last_processed_candle,candle_time)) FROM signals WHERE symbol=$1 AND status='OPEN'",symbol)
+            if first is None: return
         previous=None
         for row in frame.itertuples(index=False):
             open_time=row.open_time.to_pydatetime() if hasattr(row.open_time,"to_pydatetime") else row.open_time
