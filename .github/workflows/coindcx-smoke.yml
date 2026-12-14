@@ -1,6 +1,11 @@
 name: CoinDCX REST and WebSocket smoke test
 
 on:
+  push:
+    branches: [develop/bot-c-production]
+    paths:
+      - "scripts/smoke_coindcx.py"
+      - ".github/workflows/coindcx-smoke.yml"
   workflow_dispatch:
     inputs:
       symbol:
