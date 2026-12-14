@@ -21,3 +21,50 @@ def test_engine_returns_only_valid_plans():
 
 def test_insufficient_history_blocks_evaluation():
     assert evaluate_symbol("B-BTC_USDT",frame(50))==[]
+
+def synthetic_c4(direction="SHORT", structure_shift=True):
+    import numpy as np
+    n=100
+    data={"open_time":pd.date_range("2025-01-01",periods=n,freq="5min",tz="UTC"),
+          "open":[100.0]*n,"high":[100.5]*n,"low":[99.5]*n,"close":[100.0]*n,
+          "volume":[1000.0]*n,"atr14":[4.0]*n,"rsi14":[50.0]*n,
+          "adx14":[20.0]*n,"plus_di":[20.0]*n,"minus_di":[15.0]*n,
+          "pivot_high":[False]*n,"pivot_low":[False]*n,
+          "rsi_pivot_high":[False]*n,"rsi_pivot_low":[False]*n}
+    if direction=="SHORT":
+        data["high"][70]=101.0; data["high"][80]=101.3
+        for k in range(71,80): data["low"][k]=98.5
+        data["low"][90]=75.0
+        data["pivot_high"][70]=data["pivot_high"][80]=True
+        data["rsi_pivot_high"][70]=data["rsi_pivot_high"][80]=True
+        data["rsi14"][70]=70.0; data["rsi14"][80]=65.0
+        data["open"][99]=98.0; data["high"][99]=99.0; data["low"][99]=96.0
+        data["close"][99]=97.0 if structure_shift else 99.0
+    else:
+        data["low"][70]=99.0; data["low"][80]=98.7
+        for k in range(71,80): data["high"][k]=101.5
+        data["high"][90]=125.0
+        data["pivot_low"][70]=data["pivot_low"][80]=True
+        data["rsi_pivot_low"][70]=data["rsi_pivot_low"][80]=True
+        data["rsi14"][70]=30.0; data["rsi14"][80]=35.0
+        data["open"][99]=103.0; data["high"][99]=104.0; data["low"][99]=102.0
+        data["close"][99]=103.0 if structure_shift else 100.0
+    return pd.DataFrame(data)
+
+def test_c4_requires_structure_shift(monkeypatch):
+    import engines
+    import numpy as np
+    monkeypatch.setattr(engines,"add_indicators",lambda frame:frame.copy())
+    monkeypatch.setattr(engines,"same_time_slot_rvol",lambda frame:pd.Series(np.nan,index=frame.index))
+    results=engines.evaluate_symbol("B-TEST_USDT",synthetic_c4("SHORT",False))
+    assert not any(r.engine=="C4" for r in results)
+
+def test_c4_confirmed_divergence_and_structure_shift_both_directions(monkeypatch):
+    import engines
+    import numpy as np
+    monkeypatch.setattr(engines,"add_indicators",lambda frame:frame.copy())
+    monkeypatch.setattr(engines,"same_time_slot_rvol",lambda frame:pd.Series(np.nan,index=frame.index))
+    short=engines.evaluate_symbol("B-TEST_USDT",synthetic_c4("SHORT",True))
+    long=engines.evaluate_symbol("B-TEST_USDT",synthetic_c4("LONG",True))
+    assert any(r.engine=="C4" and r.direction=="SHORT" for r in short)
+    assert any(r.engine=="C4" and r.direction=="LONG" for r in long)
