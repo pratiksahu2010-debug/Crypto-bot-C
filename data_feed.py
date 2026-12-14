@@ -80,7 +80,7 @@ class CoinDCXFeed:
                     if not channel.endswith("_5m-futures"): continue
                     symbol=str(item.get("pair") or item.get("instrument") or channel.split("_5m")[0]).upper()
                     if symbol not in self.symbols: continue
-                    duration=str(item.get("duration") or item.get("i") or "").lower()
+                    duration=str(item.get("duration") or item.get("i") or channel.rsplit("_",1)[-1].removesuffix("-futures")).lower()
                     if duration not in {"5m","5"}: continue
                     candle=normalize_candle_payload(symbol,item)
                     await self._queue_until_closed(candle)
