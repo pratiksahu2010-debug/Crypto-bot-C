@@ -31,11 +31,16 @@ class CoinDCXFeed:
             try:
                 symbol=str(data.get("pair") or data.get("channel","").split("_5m")[0]).upper()
                 if symbol not in self.symbols: return
-                open_ms=int(data.get("open_time") or data.get("time") or data.get("t"))
-                close_ms=int(data.get("close_time") or (open_ms+300000-1))
-                # CoinDCX payloads may express open_time in seconds or milliseconds.
-                if open_ms<10**12: open_ms*=1000
-                if close_ms<10**12: close_ms*=1000
+                open_raw=float(data.get("open_time") or data.get("time") or data.get("t"))
+                open_factor=1000 if open_raw<10**12 else 1
+                open_ms=int(open_raw*open_factor)
+                close_raw=data.get("close_time")
+                if close_raw is None:
+                    close_ms=open_ms+300000-1
+                else:
+                    close_value=float(close_raw)
+                    close_factor=1000 if close_value<10**12 else 1
+                    close_ms=int(close_value*close_factor)
                 close_dt=datetime.fromtimestamp(close_ms/1000,tz=timezone.utc)
                 if close_dt.timestamp()>time.time()+2: return
                 if time.time()-close_dt.timestamp()>settings.max_candle_age_seconds: return
