@@ -166,7 +166,7 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
             direction="LONG"; extreme=float(min(brk.low,row.low))
         else:
             continue
-        if _strong_trend_veto(df,i,direction): break
+        if _strong_trend_veto(df,i,direction): continue
         plan=build_plan(direction,float(row.close),extreme,float(row.atr14),lo,hi)
         breakout_rvol=float(df.rvol.iloc[j]) if np.isfinite(df.rvol.iloc[j]) else None
         prior_rvol=float(df.rvol.iloc[j-1]) if j>0 and np.isfinite(df.rvol.iloc[j-1]) else None
@@ -176,7 +176,7 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
             if weak_volume: components["weak_breakout_volume"]=settings.supporting_evidence_points
             out.append(_result("C3",symbol,direction,row,f"false breakout re-entry within {settings.c3_reentry_bars} completed candles",plan,score_components=components,
                 range_high=hi,range_low=lo,breakout_bar=j,breakout_rvol=breakout_rvol,weak_breakout_volume=weak_volume))
-        break
+            break
     # C4: confirmed price/RSI divergence and a close through intervening structure.
     highs=_pivot_indices(df.iloc[:i+1],"pivot_high")
     lows=_pivot_indices(df.iloc[:i+1],"pivot_low")
