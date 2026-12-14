@@ -30,7 +30,7 @@ Official reference: https://docs.coindcx.com/
 Install dependencies, then run once:
 
 ```bash
-python scripts/freeze_universe.py --limit 100 --min-volume-notional-usdt 1000000 --output universe.txt
+python scripts/freeze_universe.py --limit 100 --min-volume-usdt 1000000 --output universe.txt
 ```
 
 The development branch also runs the freezer once when the freezer script/workflow is first changed and commits the generated `universe.txt` plus `universe_liquidity.csv` to that branch. The manual **Actions → Freeze CoinDCX USDT perpetual universe → Run workflow** entry remains available for an explicitly requested refresh. There is no scheduled daily refresh.
