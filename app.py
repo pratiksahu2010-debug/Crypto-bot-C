@@ -54,7 +54,7 @@ async def _dispatch_candle(candle):
     runtime["last_candle"][symbol]=candle["close_time"]
     try:
         try:
-            await runtime["store"].process_candle(symbol,candle)
+            await runtime["store"].recover_history(symbol,frame)
         except Exception as exc:
             log.warning("Outcome update deferred because Neon is unavailable: %s",exc)
             runtime["store"].pool=None
