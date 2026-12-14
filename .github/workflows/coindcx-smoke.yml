@@ -36,6 +36,6 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Verify public REST history and futures Socket.IO connection
         env:
-          SYMBOL: ${{ inputs.symbol }}
-          TIMEOUT: ${{ inputs.timeout }}
+          SYMBOL: ${{ inputs.symbol || 'B-BTC_USDT' }}
+          TIMEOUT: ${{ inputs.timeout || 30 }}
         run: PYTHONPATH=. python scripts/smoke_coindcx.py --symbol "$SYMBOL" --timeout "$TIMEOUT"
