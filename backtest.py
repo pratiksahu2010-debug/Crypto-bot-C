@@ -12,6 +12,10 @@ class BacktestConfig:
     slippage_rate: float = settings.slippage_rate
     max_holding_candles: int = settings.time_stop_candles
 
+    def __post_init__(self):
+        if self.fee_rate<0 or self.slippage_rate<0 or self.max_holding_candles<1:
+            raise ValueError("Backtest fees/slippage must be nonnegative and holding window positive")
+
 
 def _leg_return(entry: float, exit_price: float, direction: str, fraction: float, cfg: BacktestConfig) -> float:
     sign=1.0 if direction=="LONG" else -1.0
