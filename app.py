@@ -207,8 +207,15 @@ async def stats():
 async def report():
     if runtime["store"] is None: raise HTTPException(status_code=503,detail="Database unavailable")
     data=await runtime["store"].stats()
+    closed_by_engine={x["engine"]:int(x["closed"] or 0) for x in data["by_engine"]}
+    eligible=[engine for engine,count in closed_by_engine.items()
+              if count>=settings.min_closed_signals_for_optimization]
     return {"report_type":"observed_signal_outcomes","warning":"Live results are descriptive, not a profitability guarantee.",
-            "overall":data["overall"],"by_engine":data["by_engine"]}
+            "overall":data["overall"],"by_engine":data["by_engine"],
+            "optimization_gate":{"required_closed_signals_per_engine":settings.min_closed_signals_for_optimization,
+              "closed_by_engine":closed_by_engine,"eligible_engines":eligible,
+              "candidate_tuning_enabled":False,
+              "note":"This gate does not optimize or apply parameters. Any candidate still requires chronological out-of-sample validation and explicit approval."}}
 
 @app.get("/fb",response_class=HTMLResponse)
 async def feedback(sid:str=Query(min_length=8,max_length=64),v:str=Query(),sig:str=Query()):
