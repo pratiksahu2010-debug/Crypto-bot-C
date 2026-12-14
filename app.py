@@ -17,12 +17,13 @@ logging.basicConfig(level=getattr(logging,settings.log_level.upper(),logging.INF
                     format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log=logging.getLogger("bot-c")
 runtime={"store":None,"telegram":None,"feed":None,"task":None,"queue_task":None,"monitor_task":None,"alert_event":None,
-         "frames":{},"symbols":[],"last_candle":{},"symbol_errors":{},"feed_error":None,"started":False}
+         "frames":{},"symbols":[],"feed_symbols":[],"last_candle":{},"symbol_errors":{},"feed_error":None,"started":False}
 
 async def _dispatch_candle(candle):
     symbol=candle["symbol"]
     frame=runtime["frames"].get(symbol)
     row={k:candle[k] for k in ("open_time","open","high","low","close","volume")}
+    row["taker_delta"]=candle.get("taker_delta")
     if frame is None:
         try:
             frame=await runtime["feed"].backfill(symbol,settings.candle_history)
@@ -62,6 +63,9 @@ async def _dispatch_candle(candle):
     gap_reason=recent_gap_reason(frame,80)
     if gap_reason: runtime["symbol_errors"][symbol]=gap_reason
     else: runtime["symbol_errors"].pop(symbol,None)
+    # BTC may be subscribed as a context-only feed when it is outside the frozen scan universe.
+    if symbol not in runtime["symbols"]:
+        return
     try:
         try:
             await runtime["store"].recover_history(symbol,frame)
@@ -72,6 +76,20 @@ async def _dispatch_candle(candle):
         results=evaluate_symbol(symbol,frame)
         for result in results:
             if result.direction is None or result.plan is None: continue
+            btc=runtime["frames"].get(settings.btc_context_symbol)
+            if symbol!=settings.btc_context_symbol and btc is not None and len(btc)>=21:
+                btc_times=pd.to_datetime(btc.open_time,utc=True)
+                aligned=btc[btc_times==pd.Timestamp(result.candle_time)]
+                if not aligned.empty:
+                    closes=btc.loc[:aligned.index[-1],"close"].astype(float)
+                    ema9=closes.ewm(span=9,adjust=False,min_periods=9).mean().iloc[-1]
+                    ema21=closes.ewm(span=21,adjust=False,min_periods=21).mean().iloc[-1]
+                    if pd.notna(ema9) and pd.notna(ema21):
+                        trend="BULLISH" if ema9>ema21 else "BEARISH" if ema9<ema21 else "NEUTRAL"
+                        opposes=(result.direction=="LONG" and trend=="BEARISH") or (result.direction=="SHORT" and trend=="BULLISH")
+                        result.diagnostics["btc_context"]={"symbol":settings.btc_context_symbol,"trend":trend,
+                            "ema9":float(ema9),"ema21":float(ema21),"opposes_signal":bool(opposes)}
+                        if opposes: result.diagnostics["market_warning"]="BTC 5m EMA9/EMA21 trend opposes signal"
             key=f"{result.engine}|{symbol}|{result.direction}|{result.candle_time.isoformat()}"
             sid=hashlib.sha256(key.encode()).hexdigest()[:32]
             saved=await runtime["store"].save_signal_and_queue(sid,result)
@@ -117,7 +135,7 @@ async def _feed_monitor():
                 now=time.time()
                 stale=set(runtime["symbols"])-set(runtime["last_candle"])
                 stale.update(k for k,v in runtime["last_candle"].items()
-                             if now-v.timestamp()>settings.max_candle_age_seconds)
+                             if k in runtime["symbols"] and now-v.timestamp()>settings.max_candle_age_seconds)
                 threshold=max(1,math.ceil(len(runtime["symbols"])*min(1.0,max(0.01,settings.feed_stale_ratio))))
                 degraded=(not feed.sio.connected) or len(stale)>=threshold
                 if degraded and not alerted:
@@ -154,7 +172,9 @@ async def lifespan(app: FastAPI):
         if not settings.public_base_url: raise RuntimeError("PUBLIC_BASE_URL is required for feedback buttons")
         symbols=await validate_universe()
         runtime["symbols"]=symbols
-        feed=CoinDCXFeed(symbols,_dispatch_candle)
+        feed_symbols=list(dict.fromkeys(symbols+[settings.btc_context_symbol]))
+        runtime["feed_symbols"]=feed_symbols
+        feed=CoinDCXFeed(feed_symbols,_dispatch_candle)
         runtime["feed"]=feed
         semaphore=asyncio.Semaphore(5)
         async def load_history(symbol):
@@ -165,7 +185,8 @@ async def lifespan(app: FastAPI):
                         runtime["frames"][symbol]=frame
                         gap_reason=recent_gap_reason(frame,80)
                         if gap_reason: runtime["symbol_errors"][symbol]=gap_reason
-                        await runtime["store"].recover_history(symbol,frame)
+                        if symbol in runtime["symbols"]:
+                            await runtime["store"].recover_history(symbol,frame)
                         runtime["last_candle"][symbol]=pd.Timestamp(frame.open_time.iloc[-1]).to_pydatetime()+pd.Timedelta(minutes=5)
                     else:
                         runtime["symbol_errors"][symbol]=f"insufficient startup history: {len(frame)} candles"
@@ -173,7 +194,7 @@ async def lifespan(app: FastAPI):
                 except Exception as exc:
                     runtime["symbol_errors"][symbol]=f"startup history backfill failed: {exc}"
                     log.error("Symbol %s not evaluated: historical backfill failed: %s",symbol,exc)
-        await asyncio.gather(*(load_history(symbol) for symbol in symbols))
+        await asyncio.gather(*(load_history(symbol) for symbol in feed_symbols))
         runtime["queue_task"]=asyncio.create_task(_queue_worker())
         runtime["task"]=asyncio.create_task(feed.run())
         runtime["monitor_task"]=asyncio.create_task(_feed_monitor())
@@ -200,7 +221,7 @@ async def health():
     now=time.time()
     stale=set(runtime["symbols"])-set(runtime["last_candle"])
     stale.update(k for k,v in runtime["last_candle"].items()
-                 if now-v.timestamp()>settings.max_candle_age_seconds)
+                 if k in runtime["symbols"] and now-v.timestamp()>settings.max_candle_age_seconds)
     feed_connected=bool(runtime["feed"] and runtime["feed"].sio.connected)
     database_connected=bool(runtime["store"] and runtime["store"].pool)
     threshold=max(1,math.ceil(len(runtime["symbols"])*min(1.0,max(0.01,settings.feed_stale_ratio))))
