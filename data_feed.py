@@ -45,15 +45,20 @@ class CoinDCXFeed:
         self.pending_candles={}
         self.close_tasks={}
         self.last_event_at={}
+        self.last_error=None
+        self.last_connected_at=None
         self._register()
     def _register(self):
         @self.sio.event
         async def connect():
+            self.last_error=None
+            self.last_connected_at=datetime.now(timezone.utc)
             log.info("CoinDCX futures socket connected")
             for symbol in self.symbols:
                 await self.sio.emit("join",{"channelName":f"{symbol}_5m-futures"})
         @self.sio.event
         async def disconnect():
+            self.last_error="CoinDCX futures socket disconnected"
             log.warning("CoinDCX futures socket disconnected")
         @self.sio.on("candlestick")
         async def candlestick(message):
@@ -140,7 +145,8 @@ class CoinDCXFeed:
                 delay=1
             except asyncio.CancelledError:
                 raise
-            except Exception:
+            except Exception as exc:
+                self.last_error=f"{type(exc).__name__}: {exc}"[:500]
                 log.exception("CoinDCX socket connection failed; retrying in %ss",delay)
                 await asyncio.sleep(delay)
                 delay=min(delay*2,30)
