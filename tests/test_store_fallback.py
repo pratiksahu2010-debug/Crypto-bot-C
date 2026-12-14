@@ -62,3 +62,9 @@ async def test_memory_fallback_deduplicates_repeated_signal_id():
     rows=await store.pending_alerts(10)
     assert len(rows)==1
     assert rows[0]["signal_id"]=="same-signal"
+
+@pytest.mark.asyncio
+async def test_feedback_reports_storage_outage_instead_of_unknown_signal():
+    store=Store("")
+    with pytest.raises(RuntimeError,match="database unavailable"):
+        await store.save_feedback("unknown-signal","good")
