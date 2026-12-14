@@ -6,8 +6,8 @@ from config import settings
 
 @dataclass
 class BacktestConfig:
-    fee_rate: float = 0.0005
-    slippage_rate: float = 0.0002
+    fee_rate: float = settings.taker_fee_rate
+    slippage_rate: float = settings.slippage_rate
     max_holding_candles: int = settings.time_stop_candles
 
 def _leg_return(entry: float, exit_price: float, direction: str, fraction: float, cfg: BacktestConfig) -> float:
