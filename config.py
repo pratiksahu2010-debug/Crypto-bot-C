@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     c4_bearish_rsi_first_min: float = 60.0
     c4_bullish_rsi_first_max: float = 40.0
     strong_trend_adx: float = 30.0
+    strong_trend_exhaustion_long_rsi: float = 40.0
+    strong_trend_exhaustion_short_rsi: float = 60.0
     stop_buffer_atr: float = 0.1
     max_stop_atr: float = 1.5
     min_reward_risk: float = 1.5
