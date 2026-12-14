@@ -1,0 +1,41 @@
+name: Freeze CoinDCX USDT perpetual universe
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: Maximum number of instruments (never padded)
+        required: true
+        type: number
+        default: 100
+      min_volume_notional_usdt:
+        description: Minimum 24h volume-times-last-price estimate in USDT
+        required: true
+        type: string
+        default: "1000000"
+
+permissions:
+  contents: read
+
+jobs:
+  freeze:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install httpx
+      - name: Generate and validate fixed universe
+        env:
+          LIMIT: ${{ inputs.limit }}
+          MIN_NOTIONAL: ${{ inputs.min_volume_notional_usdt }}
+        run: |
+          python scripts/freeze_universe.py --limit "$LIMIT" --min-volume-notional-usdt "$MIN_NOTIONAL" --output universe.txt --report universe_liquidity.csv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frozen-usdt-perpetual-universe
+          path: |
+            universe.txt
+            universe_liquidity.csv
+          retention-days: 30
