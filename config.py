@@ -54,6 +54,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_strategy_settings(self):
+        if self.min_closed_signals_for_optimization < 1:
+            raise ValueError("MIN_CLOSED_SIGNALS_FOR_OPTIMIZATION must be positive")
         if not 0 <= self.alert_score_threshold <= 10:
             raise ValueError("ALERT_SCORE_THRESHOLD must be between 0 and 10")
         if not 0 <= self.engine_setup_base_score <= 10 or not 0 <= self.supporting_evidence_points <= 10:
