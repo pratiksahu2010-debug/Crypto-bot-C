@@ -81,8 +81,12 @@ CI runs compilation and tests on pushes and pull requests, then packages the tes
 - Indicators are computed from completed 5-minute bars. Confirmed pivots are emitted on the third right-hand confirmation candle, so a historical prefix cannot see a pivot before it was knowable.
 - Same-time-slot RVOL uses a vectorized rolling baseline of prior observations only.
 - C1–C4 are evaluated independently; a qualifying engine result is not dropped because another engine fired.
+- Score components are explicit in each signal diagnostic. The default mandatory engine-setup score is 7/10; one supporting-evidence vote can add 1 point. These weights are configurable starting values, not empirically optimized weights. The default alert threshold is 7/10.
+- The default session-high/low proxy is the current UTC calendar-day high/low because the source specification does not name session windows. CVD/taker-delta and nearby 1-hour-level confirmations are not fabricated; they remain optional data integrations not yet implemented. BTC-opposition warnings are also not yet implemented.
+- Recent 80-bar 5m gaps block new engine evaluation. During outcome recovery, open signals spanning a missing-candle interval are marked `DATA_GAP` (unknown), and are excluded from win-rate/expectancy calculations rather than being assigned a fabricated result.
 - Stops are beyond the sweep extreme by 0.1 ATR, with a default maximum stop distance of 1.5 ATR. T1 is the documented reference-range midpoint, 50% is taken there, stop moves to breakeven, T2 is the opposite reference-range edge, and the time stop is eight completed candles.
-- The backtest uses next-candle-open entries, configured fees/slippage and stop-first handling when stop and target are both touched in one candle. The prepared-indicator replay uses causal pivot events and prior-only RVOL.
+- C3 measures its consolidation range from the 20 candles strictly before the breakout candle; the breakout candle itself is excluded from the range.
+- The backtest uses next-candle-open entries, configured fees/slippage and stop-first handling when stop and target are both touched in one candle. The prepared-indicator replay uses causal pivot events and prior-only vectorized RVOL.
 
 ## Important limitations and release gate
 
@@ -91,7 +95,7 @@ This repository is a tested development build, not a claim of proven profitabili
 - The Neon outage fallback is process memory. A Render restart while Neon is unavailable can lose buffered signals and alerts.
 - Telegram delivery cannot be strictly exactly-once across a crash after Telegram accepts a message but before the database delivery mark is committed.
 - CoinDCX live WebSocket behavior, the selected universe and Render/Neon operation still require live shadow validation.
-- Historical performance must be evaluated out of sample and walk-forward. No parameter should be changed based on in-sample results alone.
+- Historical performance must be evaluated out of sample and walk-forward. No parameter should be changed based on in-sample results alone. No parameter-search or optimizer has yet been certified against a real historical dataset.
 - The observed-results report is descriptive. It does not auto-tune or suppress signals.
 
 **Do not enable live scanning until the fixed universe is reviewed and live-feed shadow checks pass. No exchange order endpoints are called by this application.**
