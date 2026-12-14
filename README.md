@@ -21,7 +21,7 @@ The feed uses CoinDCX's public futures endpoints and Socket.IO futures channels:
 - Historical 5-minute futures candles: `/market_data/candlesticks` with `resolution=5` and `pcode=f`.
 - Live candle channel: `{pair}_5m-futures`, event `candlestick`.
 
-The live adapter waits until each candle's close timestamp plus a short finalization grace before passing it to the engines, respects the exchange's final-candle flag when supplied, validates OHLCV and timeframe, deduplicates completed candle events, and resubscribes after Socket.IO reconnects. Historical candles are sorted, deduplicated and filtered to completed 5-minute bars. Futures trade events are signed into a per-candle tick-rule volume-delta proxy (price uptick positive, downtick negative, unchanged price carries the last sign; the first trade has no inferred direction). CoinDCX's documented maker flag is not treated as buyer/seller aggressor side because the public schema does not specify that mapping. This is an optional 5-minute directional-volume proxy, not an exchange-provided or tick-perfect cumulative CVD history. Trade subscriptions are bounded by `TAKER_DELTA_SYMBOL_LIMIT` (default 25) to protect the Render free instance; BTC context is included when enabled.
+The live adapter waits until each candle's close timestamp plus a short finalization grace before passing it to the engines, respects the exchange's final-candle flag when supplied, validates OHLCV and timeframe, deduplicates completed candle events, and resubscribes after Socket.IO reconnects. Historical candles are sorted, deduplicated and filtered to completed 5-minute bars. Futures trade events are signed into a per-candle tick-rule volume-delta proxy (price uptick positive, downtick negative, unchanged price carries the last sign; the first trade has no inferred direction). CoinDCX documents the maker flag but does not define it as aggressor-side direction, so the proxy does not infer buyer/seller aggressor from that field. This is an optional 5-minute directional-volume proxy, not exchange-provided or tick-perfect cumulative CVD. Trade subscriptions are bounded by `TAKER_DELTA_SYMBOL_LIMIT` (default 25) to protect the Render free instance; BTC context is included when enabled.
 
 Official reference: https://docs.coindcx.com/
 
@@ -30,10 +30,10 @@ Official reference: https://docs.coindcx.com/
 Install dependencies, then run once:
 
 ```bash
-python scripts/freeze_universe.py --limit 100 --min-volume-usdt 1000000 --output universe.txt
+python scripts/freeze_universe.py --limit 100 --min-volume-notional-usdt 1000000 --output universe.txt
 ```
 
-The development branch also runs the freezer once when the freezer script/workflow is first changed and commits the generated `universe.txt` plus `universe_liquidity.csv` to that branch. The manual **Actions → Freeze CoinDCX USDT perpetual universe → Run workflow** entry remains available for an explicitly requested refresh. There is no scheduled daily refresh.
+The development branch workflow runs the freezer when its script/workflow is changed and commits the generated `universe.txt` plus `universe_liquidity.csv` to that branch. Live WebSocket smoke testing is a separate manual workflow and does not prevent universe generation. The manual **Actions → Freeze CoinDCX USDT perpetual universe → Run workflow** entry remains available for an explicitly requested refresh. There is no scheduled daily refresh.
 
 The freezer:
 1. Reads the active USDT futures list.
