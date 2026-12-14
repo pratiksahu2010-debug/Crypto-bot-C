@@ -10,10 +10,10 @@ def _result(engine, symbol, direction, row, reason, plan, **diag):
             return float(value) if np.isfinite(value) else None
         except (TypeError,ValueError):
             return None
-    diagnostics={"atr14":safe(row.atr14),"ema9":safe(row.ema9),"ema21":safe(row.ema21),
-                 "ema50":safe(row.ema50),"adx14":safe(row.adx14),"plus_di":safe(row.plus_di),
+    diagnostics={"atr14":safe(row.atr14),"ema9":safe(row.get("ema9")),"ema21":safe(row.get("ema21")),
+                 "ema50":safe(row.get("ema50")),"adx14":safe(row.adx14),"plus_di":safe(row.plus_di),
                  "minus_di":safe(row.minus_di),"rsi14":safe(row.rsi14),
-                 "vwap_utc":safe(row.vwap_utc),"rvol":safe(row.rvol) if "rvol" in row else None}
+                 "vwap_utc":safe(row.get("vwap_utc")),"rvol":safe(row.get("rvol"))}
     diagnostics.update(diag)
     return EngineResult(engine, symbol, direction, row.open_time, reason, 7.0, plan, diagnostics)
 
