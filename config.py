@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     universe_symbols: str = ""
     max_universe_size: int = 100
     candle_timeframe: str = "5m"
-    candle_history: int = 500
+    candle_history: int = 3000
     max_candle_age_seconds: int = 420
     scan_enabled: bool = False
     tradingview_exchange_prefix: str = "DELTAIN"
