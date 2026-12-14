@@ -66,3 +66,24 @@ def test_normalizes_compact_candle_without_exchange_final_flag():
         "c":"101","v":"10"
     })
     assert row["exchange_closed"] is None
+
+@pytest.mark.asyncio
+async def test_futures_trade_events_accumulate_signed_taker_delta_by_five_minute_bucket():
+    feed=CoinDCXFeed(["B-BTC_USDT","B-ETH_USDT"],lambda candle: _append([],candle))
+    stamp=1705514400000
+    await feed._handle_trade_message({"data":[
+        {"s":"B-BTC_USDT","T":stamp+1000,"q":"2.0","m":False},
+        {"s":"B-BTC_USDT","T":stamp+2000,"q":"0.5","m":True},
+        {"s":"B-ETH_USDT","T":stamp+3000,"q":"9.0","m":False}
+    ]})
+    key=("B-BTC_USDT",datetime.fromtimestamp(stamp/1000,tz=timezone.utc).isoformat())
+    assert feed.trade_delta[key]==1.5
+    await feed.close()
+
+@pytest.mark.asyncio
+async def test_taker_delta_ignores_symbols_outside_bounded_trade_subscription():
+    symbols=[f"B-TOKEN{i}_USDT" for i in range(40)]
+    feed=CoinDCXFeed(symbols,lambda candle: _append([],candle))
+    await feed._handle_trade_message({"data":{"s":"B-TOKEN39_USDT","T":1705514400000,"q":"1","m":False}})
+    assert feed.trade_delta=={}
+    await feed.close()
