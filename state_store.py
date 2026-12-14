@@ -200,7 +200,7 @@ class Store:
     async def recover_history(self, symbol: str, frame):
         if not await self.ensure_connected(): return
         async with self.pool.acquire() as c:
-            first=await c.fetchval("SELECT MIN(candle_time) FROM signals WHERE symbol=$1 AND status='OPEN'",symbol)
+            first=await c.fetchval("SELECT MIN(COALESCE(last_processed_candle,candle_time)) FROM signals WHERE symbol=$1 AND status='OPEN'",symbol)
         if first is None: return
         for row in frame.itertuples(index=False):
             open_time=row.open_time.to_pydatetime() if hasattr(row.open_time,"to_pydatetime") else row.open_time
