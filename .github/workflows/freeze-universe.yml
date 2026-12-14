@@ -1,6 +1,11 @@
 name: Freeze CoinDCX USDT perpetual universe
 
 on:
+  push:
+    branches: [develop/bot-c-production]
+    paths:
+      - "scripts/freeze_universe.py"
+      - ".github/workflows/freeze-universe.yml"
   workflow_dispatch:
     inputs:
       limit:
@@ -15,7 +20,7 @@ on:
         default: "1000000"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   freeze:
@@ -39,3 +44,15 @@ jobs:
             universe.txt
             universe_liquidity.csv
           retention-days: 30
+      - name: Commit one-time frozen universe to development branch
+        if: github.event_name == 'push'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add universe.txt universe_liquidity.csv
+          if git diff --cached --quiet; then
+            echo "Frozen universe is already current; no commit required."
+          else
+            git commit -m "Freeze reviewed CoinDCX USDT perpetual universe"
+            git push origin HEAD:$GITHUB_REF_NAME
+          fi
