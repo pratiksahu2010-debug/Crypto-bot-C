@@ -150,6 +150,7 @@ class Store:
         async with self.pool.acquire() as c:
             async with c.transaction():
                 rows=await c.fetch("""SELECT * FROM signals WHERE symbol=$1 AND status='OPEN'
+                  AND candle_time<$2
                   AND (last_processed_candle IS NULL OR last_processed_candle<$2) FOR UPDATE""",symbol,candle["open_time"])
                 for row in rows:
                     direction=row["direction"]
@@ -195,6 +196,20 @@ class Store:
                       remaining_fraction=$6,current_stop=$7,net_return=$8,exit_price=$9,status=$10,
                       closed_at=CASE WHEN $11 THEN NOW() ELSE closed_at END,last_processed_candle=$12
                       WHERE signal_id=$1""",row["signal_id"],mfe,mae,bars,t1_hit,remaining,current_stop,net,exit_price,status,closed,candle["open_time"])
+                return len(rows)
+    async def recover_history(self, symbol: str, frame):
+        if not await self.ensure_connected(): return
+        async with self.pool.acquire() as c:
+            first=await c.fetchval("SELECT MIN(candle_time) FROM signals WHERE symbol=$1 AND status='OPEN'",symbol)
+        if first is None: return
+        for row in frame.itertuples(index=False):
+            open_time=row.open_time.to_pydatetime() if hasattr(row.open_time,"to_pydatetime") else row.open_time
+            if open_time<=first: continue
+            candle={"open_time":open_time,"high":float(row.high),"low":float(row.low),"close":float(row.close)}
+            await self.process_candle(symbol,candle)
+            async with self.pool.acquire() as c:
+                first=await c.fetchval("SELECT MIN(candle_time) FROM signals WHERE symbol=$1 AND status='OPEN'",symbol)
+            if first is None: break
     async def stats(self):
         if not await self.ensure_connected():
             return {"overall":{},"by_engine":[],"by_symbol":[],"database":"unavailable"}
