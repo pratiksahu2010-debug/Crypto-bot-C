@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     tradingview_exchange_prefix: str = "DELTAIN"
     alert_retry_seconds: int = 10
     alert_batch_size: int = 20
+    taker_fee_rate: float = 0.0005
+    slippage_rate: float = 0.0002
 
     @cached_property
     def symbols(self) -> list[str]:
