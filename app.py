@@ -16,7 +16,7 @@ from universe import validate_universe
 logging.basicConfig(level=getattr(logging,settings.log_level.upper(),logging.INFO),
                     format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log=logging.getLogger("bot-c")
-runtime={"store":None,"telegram":None,"feed":None,"task":None,"queue_task":None,"monitor_task":None,
+runtime={"store":None,"telegram":None,"feed":None,"task":None,"queue_task":None,"monitor_task":None,"alert_event":None,
          "frames":{},"symbols":[],"last_candle":{},"symbol_errors":{},"feed_error":None,"started":False}
 
 async def _dispatch_candle(candle):
@@ -73,11 +73,13 @@ async def _dispatch_candle(candle):
             if result.direction is None or result.plan is None: continue
             key=f"{result.engine}|{symbol}|{result.direction}|{result.candle_time.isoformat()}"
             sid=hashlib.sha256(key.encode()).hexdigest()[:32]
-            await runtime["store"].save_signal_and_queue(sid,result)
+            saved=await runtime["store"].save_signal_and_queue(sid,result)
+            if saved and runtime.get("alert_event"): runtime["alert_event"].set()
     except Exception:
         log.exception("Engine evaluation failed for %s",symbol)
 
 async def _queue_worker():
+    event=runtime["alert_event"]
     while True:
         try:
             rows=await runtime["store"].pending_alerts(settings.alert_batch_size)
@@ -88,9 +90,20 @@ async def _queue_worker():
                 except Exception as exc:
                     await runtime["store"].mark_failed(row["id"],str(exc))
                     log.warning("Telegram delivery queued for retry: %s",exc)
+            delay=await runtime["store"].next_retry_delay()
+            if delay is None:
+                await event.wait()
+            else:
+                try: await asyncio.wait_for(event.wait(),timeout=max(0.5,delay))
+                except asyncio.TimeoutError: pass
+            event.clear()
+        except asyncio.CancelledError:
+            raise
         except Exception:
             log.exception("Alert queue worker failed")
-        await asyncio.sleep(settings.alert_retry_seconds)
+            try: await asyncio.wait_for(event.wait(),timeout=60)
+            except asyncio.TimeoutError: pass
+            event.clear()
 
 
 async def _feed_monitor():
@@ -131,6 +144,7 @@ async def lifespan(app: FastAPI):
         raise RuntimeError("DATABASE_URL is required when SCAN_ENABLED=true")
     runtime["telegram"]=Telegram()
     await runtime["telegram"].start()
+    runtime["alert_event"]=asyncio.Event()
     if settings.scan_enabled:
         if runtime["store"] is None: raise RuntimeError("Neon database is not initialized")
         if not settings.telegram_bot_token or not settings.telegram_chat_id:
