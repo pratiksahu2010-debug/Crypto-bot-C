@@ -36,7 +36,7 @@ async def _dispatch_candle(candle):
         previous=pd.Timestamp(frame.open_time.iloc[-1])
         current=pd.Timestamp(candle["open_time"])
         delta=current-previous
-        if delta<=pd.Timedelta(0): return
+        if delta<pd.Timedelta(0): return
         if delta!=pd.Timedelta(minutes=5):
             log.warning("Candle gap for %s: %s; refreshing historical candles without fabricating bars",symbol,delta)
             try:
