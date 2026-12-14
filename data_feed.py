@@ -9,6 +9,17 @@ log=logging.getLogger(__name__)
 REST_CANDLES="https://public.coindcx.com/market_data/candlesticks"
 WS_URL="wss://stream.coindcx.com"
 
+def extract_candle_items(message):
+    outer_channel=message.get("channel","") if isinstance(message,dict) else ""
+    payload=message.get("data",message) if isinstance(message,dict) else message
+    if isinstance(payload,dict) and isinstance(payload.get("data"),list):
+        return payload["data"],payload.get("channel") or outer_channel
+    if isinstance(payload,list):
+        return payload,outer_channel
+    if isinstance(payload,dict):
+        return [payload],payload.get("channel") or outer_channel
+    return [],outer_channel
+
 def normalize_candle_payload(symbol: str, data: dict) -> dict:
     open_raw=float(data.get("open_time") or data.get("time") or data.get("t"))
     open_factor=1000 if open_raw<10**12 else 1
@@ -43,21 +54,25 @@ class CoinDCXFeed:
             log.warning("CoinDCX futures socket disconnected")
         @self.sio.on("candlestick")
         async def candlestick(message):
-            data=message.get("data",message) if isinstance(message,dict) else {}
-            try:
-                symbol=str(data.get("pair") or data.get("channel","").split("_5m")[0]).upper()
-                if symbol not in self.symbols: return
-                candle=normalize_candle_payload(symbol,data)
-                close_dt=candle["close_time"]
-                if close_dt.timestamp()>time.time()+2: return
-                if time.time()-close_dt.timestamp()>settings.max_candle_age_seconds: return
-                key=(symbol,candle["open_time"].isoformat())
-                fingerprint=(candle["open"],candle["high"],candle["low"],candle["close"],candle["volume"])
-                if self.last_event.get(key)==fingerprint: return
-                self.last_event[key]=fingerprint
-                await self.on_closed_candle(candle)
-            except Exception:
-                log.exception("Rejected malformed/stale CoinDCX candle payload")
+            items,channel=extract_candle_items(message)
+            for item in items:
+                try:
+                    if not isinstance(item,dict): continue
+                    symbol=str(item.get("pair") or item.get("instrument") or channel.split("_5m")[0]).upper()
+                    if symbol not in self.symbols: continue
+                    duration=str(item.get("duration") or item.get("i") or "5m").lower()
+                    if duration not in {"5m","5"}: continue
+                    candle=normalize_candle_payload(symbol,item)
+                    close_dt=candle["close_time"]
+                    if close_dt.timestamp()>time.time()+2: continue
+                    if time.time()-close_dt.timestamp()>settings.max_candle_age_seconds: continue
+                    key=(symbol,candle["open_time"].isoformat())
+                    fingerprint=(candle["open"],candle["high"],candle["low"],candle["close"],candle["volume"])
+                    if self.last_event.get(key)==fingerprint: continue
+                    self.last_event[key]=fingerprint
+                    await self.on_closed_candle(candle)
+                except Exception:
+                    log.exception("Rejected malformed/stale CoinDCX futures candle item")
     async def backfill(self,symbol: str,limit: int=500) -> pd.DataFrame:
         end=int(time.time())
         start=end-limit*300
