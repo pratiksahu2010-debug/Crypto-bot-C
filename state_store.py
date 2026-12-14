@@ -198,19 +198,34 @@ class Store:
                       closed_at=CASE WHEN $11 THEN NOW() ELSE closed_at END,last_processed_candle=$12
                       WHERE signal_id=$1""",row["signal_id"],mfe,mae,bars,t1_hit,remaining,current_stop,net,exit_price,status,closed,candle["open_time"])
                 return len(rows)
+    async def mark_data_gap(self, symbol: str, gap_end):
+        if not await self.ensure_connected(): return 0
+        async with self.pool.acquire() as c:
+            status=await c.execute("""UPDATE signals SET status='DATA_GAP',closed_at=NOW(),
+              remaining_fraction=0,last_processed_candle=$2
+              WHERE symbol=$1 AND status='OPEN' AND candle_time<$2
+              AND (last_processed_candle IS NULL OR last_processed_candle<$2)""",symbol,gap_end)
+        return int(status.split()[-1])
+
     async def recover_history(self, symbol: str, frame):
         if not await self.ensure_connected(): return
         async with self.pool.acquire() as c:
             first=await c.fetchval("SELECT MIN(COALESCE(last_processed_candle,candle_time)) FROM signals WHERE symbol=$1 AND status='OPEN'",symbol)
         if first is None: return
+        previous=None
         for row in frame.itertuples(index=False):
             open_time=row.open_time.to_pydatetime() if hasattr(row.open_time,"to_pydatetime") else row.open_time
+            if previous is not None and open_time-previous>__import__("datetime").timedelta(minutes=5):
+                await self.mark_data_gap(symbol,open_time)
+                async with self.pool.acquire() as c:
+                    first=await c.fetchval("SELECT MIN(COALESCE(last_processed_candle,candle_time)) FROM signals WHERE symbol=$1 AND status='OPEN'",symbol)
+            previous=open_time
+            if first is None: break
             if open_time<=first: continue
             candle={"open_time":open_time,"high":float(row.high),"low":float(row.low),"close":float(row.close)}
             await self.process_candle(symbol,candle)
             async with self.pool.acquire() as c:
                 first=await c.fetchval("SELECT MIN(COALESCE(last_processed_candle,candle_time)) FROM signals WHERE symbol=$1 AND status='OPEN'",symbol)
-            if first is None: break
     async def stats(self):
         if not await self.ensure_connected():
             return {"overall":{},"by_engine":[],"by_symbol":[],"database":"unavailable"}
