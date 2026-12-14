@@ -32,7 +32,9 @@ async def validate_universe() -> list[str]:
                 r=await client.get(INSTRUMENT_URL,params={"pair":pair,"margin_currency_short_name":"USDT"})
                 r.raise_for_status()
                 info=r.json().get("instrument",{})
-                return info.get("status")=="active" and info.get("kind")=="perpetual" and info.get("margin_currency_short_name")=="USDT"
+                return (info.get("status")=="active" and info.get("kind")=="perpetual"
+                        and info.get("margin_currency_short_name")=="USDT"
+                        and info.get("exit_only") is False and info.get("pair")==pair)
         checks=await asyncio.gather(*(verify_perpetual(pair) for pair in symbols),return_exceptions=True)
     invalid=[pair for pair,ok in zip(symbols,checks) if ok is not True]
     if invalid: raise RuntimeError(f"Configured symbols are not active USDT perpetuals or could not be verified: {invalid}")
