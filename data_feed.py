@@ -89,6 +89,10 @@ class CoinDCXFeed:
                     duration=str(item.get("duration") or item.get("i") or channel.rsplit("_",1)[-1].removesuffix("-futures")).lower()
                     if duration not in {"5m","5"}: continue
                     candle=normalize_candle_payload(symbol,item)
+                    now=time.time()
+                    if candle["open_time"].timestamp()>now+2 or candle["close_time"].timestamp()>now+302:
+                        log.warning("Rejected future CoinDCX candle symbol=%s open=%s close=%s",symbol,candle["open_time"],candle["close_time"])
+                        continue
                     await self._queue_until_closed(candle)
                 except Exception:
                     log.exception("Rejected malformed CoinDCX futures candle item")
