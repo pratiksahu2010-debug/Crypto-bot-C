@@ -221,3 +221,25 @@ def test_c1_uses_session_high_as_it_existed_before_the_sweep(monkeypatch):
     assert signal is not None
     assert signal.diagnostics["level"]==105.0
     assert signal.diagnostics["sweep_bar"]==98
+
+def test_optional_hourly_level_and_taker_delta_flip_are_supporting_evidence():
+    from engines import _optional_confirmations
+    df=indicated_frame(288,"2025-01-01T00:00:00Z")
+    df["high"]=100.2; df["low"]=99.8; df["close"]=100.1; df["atr14"]=2.0
+    df["taker_delta"]=0.0
+    df.loc[286,"taker_delta"]=-5.0
+    df.loc[287,"taker_delta"]=7.0
+    components,diagnostics=_optional_confirmations(df,287,"LONG",{})
+    assert components["taker_delta_flip"]==1.0
+    assert components["nearby_1h_level"]==1.0
+    assert diagnostics["taker_delta_flip"] is True
+    assert diagnostics["hourly_level_type"]=="1h_low"
+    assert diagnostics["hourly_level_distance_atr"]<=0.25
+
+def test_optional_taker_delta_is_not_fabricated_when_feed_data_is_missing():
+    from engines import _optional_confirmations
+    df=indicated_frame(100)
+    components,diagnostics=_optional_confirmations(df,99,"LONG",{})
+    assert "taker_delta_flip" not in components
+    assert diagnostics["taker_delta_flip"] is False
+    assert diagnostics["taker_delta"] is None
