@@ -50,3 +50,19 @@ async def test_futures_candle_is_processed_only_after_close_and_once():
 
 async def _append(target,value):
     target.append(value)
+
+def test_normalizes_compact_ohlc_fields_and_exchange_close_flag():
+    row=normalize_candle_payload("B-BTC_USDT",{
+        "t":1705514400000,"T":1705514699999,"o":"100","h":"102","l":"99",
+        "c":"101","v":"10","x":True
+    })
+    assert row["open"]==100.0 and row["high"]==102.0
+    assert row["close"]==101.0 and row["volume"]==10.0
+    assert row["exchange_closed"] is True
+
+def test_normalizes_compact_candle_without_exchange_final_flag():
+    row=normalize_candle_payload("B-BTC_USDT",{
+        "t":1705514400000,"T":1705514699999,"o":"100","h":"102","l":"99",
+        "c":"101","v":"10"
+    })
+    assert row["exchange_closed"] is None
