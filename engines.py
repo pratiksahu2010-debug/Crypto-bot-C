@@ -146,9 +146,10 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
         range_high=float(structure.high.max()) if direction=="LONG" else level
         plan=build_plan(direction,float(row.close),extreme,float(row.atr14),range_low,range_high)
         if plan:
+            sweep_rvol=float(df.rvol.iloc[sweep_time]) if np.isfinite(df.rvol.iloc[sweep_time]) else None
             components={"mandatory_equal_level_sweep_reclaim":settings.engine_setup_base_score}
-            if np.isfinite(row.rvol) and row.rvol>=settings.rvol_support_threshold:
-                components["same_time_slot_rvol"]=settings.supporting_evidence_points
+            if sweep_rvol is not None and sweep_rvol>=settings.rvol_support_threshold:
+                components["sweep_candle_rvol"]=settings.supporting_evidence_points
             if _vwap_ema_confirmation(row,direction):
                 components["vwap_or_ema9_confirmation"]=settings.supporting_evidence_points
             out.append(_result("C2",symbol,direction,row,f"equal-pivot sweep and reclaim within {settings.c2_reclaim_bars} completed candles",plan,score_components=components,
