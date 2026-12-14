@@ -115,6 +115,8 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
                 components["vwap_or_ema9_confirmation"]=settings.supporting_evidence_points
             out.append(_result("C1",symbol,direction,row,f"{name} sweep and reclaim within {settings.c1_reclaim_bars} completed candles",plan,score_components=components,
                 level=level,sweep_bar=first,reclaim_bars=i-first+1,wick_ratio=float((min(df.open.iloc[first],df.close.iloc[first])-df.low.iloc[first] if direction=="LONG" else df.high.iloc[first]-max(df.open.iloc[first],df.close.iloc[first])))/max(float(df.high.iloc[first]-df.low.iloc[first]),1e-12),rvol=sweep_rvol,reclaim_rvol=float(row.rvol) if np.isfinite(row.rvol) else None))
+        else:
+            log.debug("Bot C rejection engine=C1 symbol=%s direction=%s reason=invalid_reference_range_stop_distance_or_reward_risk",symbol,direction)
     # C2: confirmed equal pivots; sweep may occur on any of the last three completed bars.
     start=max(0,i-settings.c2_lookback_bars)
     for col,direction in (("pivot_low","LONG"),("pivot_high","SHORT")):
@@ -159,6 +161,8 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
                 components["vwap_or_ema9_confirmation"]=settings.supporting_evidence_points
             out.append(_result("C2",symbol,direction,row,f"equal-pivot sweep and reclaim within {settings.c2_reclaim_bars} completed candles",plan,score_components=components,
                 level=level,pivots=[a,b],sweep_bar=int(sweep_time),sweep_extreme=extreme,overshoot_atr=overshoot/row.atr14,sweep_rvol=sweep_rvol))
+        else:
+            log.debug("Bot C rejection engine=C2 symbol=%s direction=%s reason=invalid_reference_range_stop_distance_or_reward_risk",symbol,direction)
     # C3: breakout close must be outside the 20 bars BEFORE the breakout candle.
     lower_j=max(settings.c3_range_lookback,i-settings.c3_reentry_bars)
     for j in range(i-1,lower_j-1,-1):
@@ -184,6 +188,7 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
             out.append(_result("C3",symbol,direction,row,f"false breakout re-entry within {settings.c3_reentry_bars} completed candles",plan,score_components=components,
                 range_high=hi,range_low=lo,breakout_bar=j,breakout_rvol=breakout_rvol,weak_breakout_volume=weak_volume))
             break
+        log.debug("Bot C rejection engine=C3 symbol=%s direction=%s reason=invalid_reference_range_stop_distance_or_reward_risk",symbol,direction)
     # C4: confirmed price/RSI divergence and a close through intervening structure.
     highs=_pivot_indices(df.iloc[:i+1],"pivot_high")
     lows=_pivot_indices(df.iloc[:i+1],"pivot_low")
@@ -220,6 +225,8 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
             if vwap_confirm: components["vwap_or_ema9_confirmation"]=settings.supporting_evidence_points
             out.append(_result("C4",symbol,direction,row,"confirmed RSI divergence plus mandatory structure shift",plan,score_components=components,
             price_pivots=[a,b],rsi_pivots=[ra,rb],rsi_first=rsi_a,rsi_second=rsi_b,structure=structure))
+        else:
+            log.debug("Bot C rejection engine=C4 symbol=%s direction=%s reason=invalid_reference_range_stop_distance_or_reward_risk",symbol,direction)
     accepted=[result for result in out if result.score>=settings.alert_score_threshold]
     for result in accepted:
         log.info("Bot C signal engine=%s symbol=%s direction=%s score=%.2f components=%s candle=%s",
