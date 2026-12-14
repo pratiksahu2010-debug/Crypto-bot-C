@@ -72,18 +72,20 @@ async def test_futures_trade_events_accumulate_signed_taker_delta_by_five_minute
     feed=CoinDCXFeed(["B-BTC_USDT","B-ETH_USDT"],lambda candle: _append([],candle))
     stamp=1705514400000
     await feed._handle_trade_message({"data":[
-        {"s":"B-BTC_USDT","T":stamp+1000,"q":"2.0","m":False},
-        {"s":"B-BTC_USDT","T":stamp+2000,"q":"0.5","m":True},
-        {"s":"B-ETH_USDT","T":stamp+3000,"q":"9.0","m":False}
+        {"s":"B-BTC_USDT","T":stamp+1000,"q":"1.0","p":"100.0"},
+        {"s":"B-BTC_USDT","T":stamp+2000,"q":"2.0","p":"100.5"},
+        {"s":"B-BTC_USDT","T":stamp+3000,"q":"0.5","p":"100.4"},
+        {"s":"B-BTC_USDT","T":stamp+4000,"q":"1.0","p":"100.4"},
+        {"s":"B-ETH_USDT","T":stamp+5000,"q":"9.0","p":"200.0"}
     ]})
     key=("B-BTC_USDT",datetime.fromtimestamp(stamp/1000,tz=timezone.utc).isoformat())
-    assert feed.trade_delta[key]==1.5
+    assert feed.trade_delta[key]==0.5
     await feed.close()
 
 @pytest.mark.asyncio
 async def test_taker_delta_ignores_symbols_outside_bounded_trade_subscription():
     symbols=[f"B-TOKEN{i}_USDT" for i in range(40)]
     feed=CoinDCXFeed(symbols,lambda candle: _append([],candle))
-    await feed._handle_trade_message({"data":{"s":"B-TOKEN39_USDT","T":1705514400000,"q":"1","m":False}})
+    await feed._handle_trade_message({"data":{"s":"B-TOKEN39_USDT","T":1705514400000,"q":"1","p":"100"}})
     assert feed.trade_delta=={}
     await feed.close()
