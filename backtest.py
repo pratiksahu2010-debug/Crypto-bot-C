@@ -2,12 +2,13 @@ from dataclasses import dataclass
 import pandas as pd
 from engines import evaluate_prepared_symbol
 from indicators import add_indicators, same_time_slot_rvol
+from config import settings
 
 @dataclass
 class BacktestConfig:
     fee_rate: float = 0.0005
     slippage_rate: float = 0.0002
-    max_holding_candles: int = 8
+    max_holding_candles: int = settings.time_stop_candles
 
 def _leg_return(entry: float, exit_price: float, direction: str, fraction: float, cfg: BacktestConfig) -> float:
     sign=1.0 if direction=="LONG" else -1.0
