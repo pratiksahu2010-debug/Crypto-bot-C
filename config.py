@@ -55,6 +55,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_strategy_settings(self):
+        if not self.signal_only or self.orders_enabled:
+            raise ValueError("Bot C is signal-only; SIGNAL_ONLY must be true and ORDERS_ENABLED must be false")
         if self.candle_timeframe != "5m":
             raise ValueError("Bot C only supports completed 5m candles")
         if self.candle_history < 80 or self.max_candle_age_seconds < 1:
