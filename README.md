@@ -39,7 +39,7 @@ The freezer:
 1. Reads the active USDT futures list.
 2. Reads the CoinDCX current-price map (direct or wrapped response shape) and ranks directly by CoinDCX's reported 24-hour volume field `v`. The public ticker schema labels `v` as 24-hour volume but does not specify its unit; the bot therefore does not multiply it by last price or claim it is USDT quote turnover.
 3. Verifies each candidate's instrument status, perpetual kind and USDT margin currency.
-4. Sorts by the proxy, applies the configured floor and writes `universe.txt` plus `universe_liquidity.csv`.
+4. Sorts by the reported volume field, applies the configured floor and writes `universe.txt` plus `universe_liquidity.csv`.
 5. Never pads the list. If fewer than 100 pass, the universe remains smaller.
 
 The reported volume field is a relative exchange-provided liquidity ranking metric; its units are not asserted to be USDT. Review the CSV and commit the frozen `universe.txt` before enabling scanning. The runtime validates the file but does not auto-refresh it. Alternatively set `UNIVERSE_SYMBOLS` to the fixed comma-separated list.
