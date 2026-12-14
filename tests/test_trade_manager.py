@@ -10,3 +10,8 @@ def test_long_and_short_plan_symmetry():
 def test_rejects_stop_too_wide_or_bad_rr():
     assert build_plan("LONG",100,95,2,99,101) is None
     assert build_plan("LONG",100,99.9,1,99,100.5) is None
+
+def test_trade_plan_carries_configured_time_stop():
+    from config import settings
+    plan=build_plan("LONG",100,99.5,2,98,106)
+    assert plan.time_stop_candles==settings.time_stop_candles
