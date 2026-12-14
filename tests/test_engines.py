@@ -106,3 +106,71 @@ def test_score_components_are_explainable_and_threshold_is_applied(monkeypatch):
         "vwap_or_ema9_confirmation":1.0
     }
     assert signal.diagnostics["score_threshold"]==8.0
+
+def indicated_frame(n=100, start="2025-01-03T00:00:00Z"):
+    times=pd.date_range(start,periods=n,freq="5min")
+    return pd.DataFrame({
+        "open_time":times,"open":[100.0]*n,"high":[100.5]*n,"low":[99.5]*n,
+        "close":[100.0]*n,"volume":[1000.0]*n,
+        "atr14":[2.0]*n,"rsi14":[50.0]*n,"adx14":[20.0]*n,
+        "plus_di":[20.0]*n,"minus_di":[15.0]*n,
+        "ema9":[100.0]*n,"ema21":[100.0]*n,"ema50":[100.0]*n,"vwap_utc":[100.0]*n,
+        "pivot_high":[False]*n,"pivot_low":[False]*n,
+        "pivot_high_price":[float("nan")]*n,"pivot_low_price":[float("nan")]*n,
+        "rsi_pivot_high":[False]*n,"rsi_pivot_low":[False]*n,
+        "rsi_pivot_high_value":[float("nan")]*n,"rsi_pivot_low_value":[float("nan")]*n
+    })
+
+def patch_prepared(monkeypatch):
+    import engines
+    import numpy as np
+    monkeypatch.setattr(engines,"add_indicators",lambda frame:frame.copy())
+    monkeypatch.setattr(engines,"same_time_slot_rvol",lambda frame:pd.Series(np.nan,index=frame.index))
+
+def test_c1_key_level_sweep_reclaim_long_and_short(monkeypatch):
+    patch_prepared(monkeypatch)
+    for direction in ("LONG","SHORT"):
+        df=indicated_frame(100,"2025-01-01T00:00:00Z")
+        df.loc[10,"high"]=105.0
+        df.loc[11,"low"]=85.0
+        # Start a new UTC day so PDH/PDL are available.
+        df.loc[80:,"open_time"]=pd.date_range("2025-01-02T00:00:00Z",periods=20,freq="5min")
+        if direction=="SHORT":
+            df.loc[99,["open","high","low","close"]]=[100.0,106.0,103.0,104.0]
+        else:
+            df.loc[99,["open","high","low","close"]]=[86.0,87.0,84.0,86.0]
+        results=__import__("engines").evaluate_symbol("B-TEST_USDT",df)
+        assert any(x.engine=="C1" and x.direction==direction for x in results)
+
+def test_c2_equal_level_sweep_long_and_short(monkeypatch):
+    patch_prepared(monkeypatch)
+    for direction in ("LONG","SHORT"):
+        df=indicated_frame()
+        if direction=="LONG":
+            df.loc[50,"high"]=105.0
+            df.loc[70,"pivot_low"]=df.loc[80,"pivot_low"]=True
+            df.loc[70,"pivot_low_price"]=100.0; df.loc[80,"pivot_low_price"]=100.1
+            df.loc[99,["open","high","low","close"]]=[100.3,101.0,99.5,100.5]
+        else:
+            df.loc[50,"low"]=95.0
+            df.loc[70,"pivot_high"]=df.loc[80,"pivot_high"]=True
+            df.loc[70,"pivot_high_price"]=100.0; df.loc[80,"pivot_high_price"]=100.1
+            df.loc[99,["open","high","low","close"]]=[100.0,100.5,99.5,99.5]
+        results=__import__("engines").evaluate_symbol("B-TEST_USDT",df)
+        assert any(x.engine=="C2" and x.direction==direction for x in results)
+
+def test_c3_false_breakout_reentry_long_and_short_excludes_breakout_bar_from_range(monkeypatch):
+    patch_prepared(monkeypatch)
+    for direction in ("LONG","SHORT"):
+        df=indicated_frame()
+        df["atr14"]=10.0
+        df["high"]=110.0; df["low"]=90.0
+        df["open"]=100.0; df["close"]=100.0
+        if direction=="SHORT":
+            df.loc[98,["open","high","low","close"]]=[110.5,112.0,110.4,111.0]
+            df.loc[99,["open","high","low","close"]]=[109.5,109.8,108.5,109.0]
+        else:
+            df.loc[98,["open","high","low","close"]]=[89.5,89.8,88.0,89.0]
+            df.loc[99,["open","high","low","close"]]=[90.5,92.0,90.2,91.0]
+        results=__import__("engines").evaluate_symbol("B-TEST_USDT",df)
+        assert any(x.engine=="C3" and x.direction==direction for x in results)
