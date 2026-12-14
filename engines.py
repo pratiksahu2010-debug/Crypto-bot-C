@@ -1,101 +1,132 @@
-from dataclasses import asdict
 import numpy as np
 import pandas as pd
 from indicators import add_indicators, same_time_slot_rvol
 from models import EngineResult
 from trade_manager import build_plan
 
-def _result(engine, symbol, direction, row, reason, score=7.0, plan=None, **diag):
-    return EngineResult(engine, symbol, direction, row.open_time, reason, score, plan, diag)
+def _result(engine, symbol, direction, row, reason, plan, **diag):
+    return EngineResult(engine, symbol, direction, row.open_time, reason, 7.0, plan, diag)
 
-def _levels(df: pd.DataFrame, idx: int) -> dict[str, float]:
-    # Only completed bars strictly before idx contribute to reference levels.
+def _levels(df: pd.DataFrame, idx: int) -> dict[str, tuple[float, float, float]]:
     prior = df.iloc[:idx].copy()
     if prior.empty: return {}
     t = pd.to_datetime(df.open_time.iloc[idx], utc=True)
     prior["day"] = pd.to_datetime(prior.open_time, utc=True).dt.strftime("%Y-%m-%d")
     prior["week"] = pd.to_datetime(prior.open_time, utc=True).dt.strftime("%G-%V")
-    day = t.strftime("%Y-%m-%d")
-    week = t.strftime("%G-%V")
-    levels = {}
+    day, week = t.strftime("%Y-%m-%d"), t.strftime("%G-%V")
+    result = {}
     prev_days = sorted(x for x in prior.day.unique() if x < day)
     prev_weeks = sorted(x for x in prior.week.unique() if x < week)
     if prev_days:
-        d = prior[prior.day == prev_days[-1]]
-        levels["PDH"], levels["PDL"] = float(d.high.max()), float(d.low.min())
+        d=prior[prior.day==prev_days[-1]]
+        hi,lo=float(d.high.max()),float(d.low.min())
+        result["PDH"]=(hi,lo,hi); result["PDL"]=(lo,lo,hi)
     if prev_weeks:
-        w = prior[prior.week == prev_weeks[-1]]
-        levels["PWH"], levels["PWL"] = float(w.high.max()), float(w.low.min())
-    # Current UTC day's running session extrema, excluding the signal candle.
-    today = prior[pd.to_datetime(prior.open_time, utc=True).dt.strftime("%Y-%m-%d") == day]
+        w=prior[prior.week==prev_weeks[-1]]
+        hi,lo=float(w.high.max()),float(w.low.min())
+        result["PWH"]=(hi,lo,hi); result["PWL"]=(lo,lo,hi)
+    today=prior[pd.to_datetime(prior.open_time,utc=True).dt.strftime("%Y-%m-%d")==day]
     if not today.empty:
-        levels["SESSION_HIGH"], levels["SESSION_LOW"] = float(today.high.max()), float(today.low.min())
-    return levels
+        hi,lo=float(today.high.max()),float(today.low.min())
+        result["SESSION_HIGH"]=(hi,lo,hi); result["SESSION_LOW"]=(lo,lo,hi)
+    return result
 
 def _pivot_indices(frame, col):
-    return [i for i, v in enumerate(frame[col].tolist()) if bool(v)]
+    return [i for i,v in enumerate(frame[col].tolist()) if bool(v)]
+
+def _strong_trend_veto(df, i, direction):
+    row=df.iloc[i]
+    if not np.isfinite(row.adx14) or row.adx14<=30 or i<2: return False
+    spread_now=abs(float(row.plus_di)-float(row.minus_di))
+    prev=df.iloc[i-1]
+    spread_prev=abs(float(prev.plus_di)-float(prev.minus_di)) if np.isfinite(prev.plus_di) and np.isfinite(prev.minus_di) else 0
+    widening=spread_now>spread_prev
+    if not widening: return False
+    # Do not veto when the reversal already has exhaustion evidence at the documented RSI extremes.
+    if direction=="LONG":
+        return float(row.minus_di)>float(row.plus_di) and float(row.rsi14)>=40
+    return float(row.plus_di)>float(row.minus_di) and float(row.rsi14)<=60
 
 def evaluate_symbol(symbol: str, raw: pd.DataFrame) -> list[EngineResult]:
-    if len(raw) < 80: return []
-    df = add_indicators(raw)
-    df["rvol"] = same_time_slot_rvol(df)
-    i = len(df)-1
-    row = df.iloc[i]
-    if not np.isfinite(row.atr14) or row.atr14 <= 0 or not np.isfinite(row.rsi14):
-        return []
-    out = []
-    # C1: meaningful level swept, then close back through within three completed bars.
-    levels = _levels(df, i)
-    for name, level in levels.items():
-        for direction, swept, reclaimed in (
-            ("LONG", row.low < level and row.close > level, row.close > level),
-            ("SHORT", row.high > level and row.close < level, row.close < level),
-        ):
-            if swept and reclaimed:
-                candle_range = max(row.high-row.low, 1e-12)
-                wick = (min(row.open,row.close)-row.low) if direction=="LONG" else (row.high-max(row.open,row.close))
-                if wick / candle_range >= 0.50:
-                    extreme = float(row.low if direction=="LONG" else row.high)
-                    rlo, rhi = sorted([level, float(row.high if direction=="LONG" else row.low)])
-                    plan = build_plan(direction, float(row.close), extreme, float(row.atr14), rlo, rhi)
-                    if plan: out.append(_result("C1", symbol, direction, row, f"{name} sweep and close reclaim", plan=plan, level=level, wick_ratio=wick/candle_range, rvol=row.rvol))
-    # C2: equal confirmed pivots in last 50 bars, within 0.15 ATR; sweep/reclaim range 0.05–1 ATR.
-    start = max(0, i-50)
-    for col, direction in (("pivot_low","LONG"),("pivot_high","SHORT")):
-        piv = [p for p in _pivot_indices(df.iloc[:i], col) if p >= start]
-        if len(piv) < 2: continue
-        a,b = piv[-2],piv[-1]
-        pa,pb = float(df.low.iloc[a] if direction=="LONG" else df.high.iloc[a]),float(df.low.iloc[b] if direction=="LONG" else df.high.iloc[b])
-        level = (pa+pb)/2
-        if abs(pa-pb) > 0.15*row.atr14: continue
-        overshoot = (level-row.low) if direction=="LONG" else (row.high-level)
-        reclaim = row.close > level if direction=="LONG" else row.close < level
-        if reclaim and 0.05*row.atr14 <= overshoot <= 1.0*row.atr14:
-            extreme=float(row.low if direction=="LONG" else row.high)
-            rlo,rhi=sorted([level,float(row.high if direction=="LONG" else row.low)])
-            plan=build_plan(direction,float(row.close),extreme,float(row.atr14),rlo,rhi)
-            if plan: out.append(_result("C2",symbol,direction,row,"equal-pivot liquidity sweep and reclaim",plan=plan,level=level,pivots=[a,b],overshoot_atr=overshoot/row.atr14))
-    # C3: prior 20-bar range <=3 ATR; breakout followed by re-entry within two completed candles.
+    if len(raw)<80: return []
+    df=add_indicators(raw)
+    df["rvol"]=same_time_slot_rvol(df)
+    i=len(df)-1
+    row=df.iloc[i]
+    if not np.isfinite(row.atr14) or row.atr14<=0 or not np.isfinite(row.rsi14): return []
+    out=[]
+    # C1: any sweep in the last three completed candles, followed by a completed reclaim now.
+    levels=_levels(df,i)
+    sweep_start=max(0,i-2)
+    for name,(level,range_low,range_high) in levels.items():
+        for direction in ("LONG","SHORT"):
+            reclaim=(row.close>level) if direction=="LONG" else (row.close<level)
+            if not reclaim: continue
+            sweep_candidates=[]
+            for j in range(sweep_start,i+1):
+                bar=df.iloc[j]
+                swept=(bar.low<level) if direction=="LONG" else (bar.high>level)
+                if not swept: continue
+                candle_range=max(float(bar.high-bar.low),1e-12)
+                wick=(min(bar.open,bar.close)-bar.low) if direction=="LONG" else (bar.high-max(bar.open,bar.close))
+                if float(wick)/candle_range>=0.50: sweep_candidates.append(j)
+            if not sweep_candidates: continue
+            first=sweep_candidates[-1]
+            extreme=float(df.low.iloc[first:i+1].min() if direction=="LONG" else df.high.iloc[first:i+1].max())
+            if _strong_trend_veto(df,i,direction): continue
+            plan=build_plan(direction,float(row.close),extreme,float(row.atr14),range_low,range_high)
+            if plan:
+                out.append(_result("C1",symbol,direction,row,f"{name} sweep and reclaim within three completed candles",plan,
+                    level=level,sweep_bar=first,reclaim_bars=i-first+1,wick_ratio=float((min(df.open.iloc[first],df.close.iloc[first])-df.low.iloc[first] if direction=="LONG" else df.high.iloc[first]-max(df.open.iloc[first],df.close.iloc[first])))/max(float(df.high.iloc[first]-df.low.iloc[first]),1e-12),rvol=float(row.rvol) if np.isfinite(row.rvol) else None))
+    # C2: confirmed equal pivots; sweep may occur on any of the last three completed bars.
+    start=max(0,i-50)
+    for col,direction in (("pivot_low","LONG"),("pivot_high","SHORT")):
+        piv=[p for p in _pivot_indices(df.iloc[:i],col) if p>=start]
+        if len(piv)<2: continue
+        a,b=piv[-2],piv[-1]
+        pa=float(df.low.iloc[a] if direction=="LONG" else df.high.iloc[a])
+        pb=float(df.low.iloc[b] if direction=="LONG" else df.high.iloc[b])
+        level=(pa+pb)/2
+        if abs(pa-pb)>0.15*row.atr14: continue
+        reclaim=(row.close>level) if direction=="LONG" else (row.close<level)
+        if not reclaim: continue
+        window=df.iloc[sweep_start:i+1]
+        overshoot=float(level-window.low.min() if direction=="LONG" else window.high.max()-level)
+        if not 0.05*row.atr14<=overshoot<=1.0*row.atr14: continue
+        swept_rows=window[window.low<level] if direction=="LONG" else window[window.high>level]
+        if swept_rows.empty: continue
+        sweep_time=swept_rows.index[-1]
+        extreme=float(window.low.min() if direction=="LONG" else window.high.max())
+        if _strong_trend_veto(df,i,direction): continue
+        # Equal-level range is the confirmed equal level to the opposite extreme of the prior 50-bar structure.
+        structure=df.iloc[start:i]
+        range_low=level if direction=="LONG" else float(structure.low.min())
+        range_high=float(structure.high.max()) if direction=="LONG" else level
+        plan=build_plan(direction,float(row.close),extreme,float(row.atr14),range_low,range_high)
+        if plan:
+            out.append(_result("C2",symbol,direction,row,"equal-pivot sweep and reclaim within three completed candles",plan,
+                level=level,pivots=[a,b],sweep_bar=int(sweep_time),overshoot_atr=overshoot/row.atr14))
+    # C3: prior 20-bar range no wider than 3 ATR; breakout close then re-entry within two bars.
     prior=df.iloc[max(0,i-22):i]
     if len(prior)>=20:
         hi,lo=float(prior.high.iloc[-20:].max()),float(prior.low.iloc[-20:].min())
-        if hi-lo <= 3*row.atr14:
+        if hi-lo<=3*row.atr14:
             for j in range(max(1,i-2),i):
-                prev=df.iloc[j-1]
                 brk=df.iloc[j]
                 if brk.close>hi and row.close<hi:
                     direction="SHORT"; extreme=float(max(brk.high,row.high))
                 elif brk.close<lo and row.close>lo:
                     direction="LONG"; extreme=float(min(brk.low,row.low))
                 else: continue
-                rlo,rhi=lo,hi
-                plan=build_plan(direction,float(row.close),extreme,float(row.atr14),rlo,rhi)
-                if plan: out.append(_result("C3",symbol,direction,row,"false range breakout re-entered within two bars",plan=plan,range_high=hi,range_low=lo,breakout_bar=j))
+                if _strong_trend_veto(df,i,direction): break
+                plan=build_plan(direction,float(row.close),extreme,float(row.atr14),lo,hi)
+                if plan: out.append(_result("C3",symbol,direction,row,"false breakout re-entry within two completed candles",plan,
+                    range_high=hi,range_low=lo,breakout_bar=j,rvol=float(row.rvol) if np.isfinite(row.rvol) else None))
                 break
-    # C4: confirmed RSI/price divergence AND close through intervening structure.
-    highs=_pivot_indices(df.iloc[:i], "pivot_high")
-    lows=_pivot_indices(df.iloc[:i], "pivot_low")
-    for piv, direction in ((highs,"SHORT"),(lows,"LONG")):
+    # C4: confirmed price/RSI divergence and a close through intervening structure.
+    highs=_pivot_indices(df.iloc[:i],"pivot_high")
+    lows=_pivot_indices(df.iloc[:i],"pivot_low")
+    for piv,direction in ((highs,"SHORT"),(lows,"LONG")):
         if len(piv)<2: continue
         a,b=piv[-2],piv[-1]
         rsi_a,rsi_b=float(df.rsi14.iloc[a]),float(df.rsi14.iloc[b])
@@ -106,9 +137,15 @@ def evaluate_symbol(symbol: str, raw: pd.DataFrame) -> list[EngineResult]:
         if not divergent or between.empty: continue
         structure=float(between.low.min() if direction=="SHORT" else between.high.max())
         shifted=(row.close<structure) if direction=="SHORT" else (row.close>structure)
-        if shifted:
-            extreme=float(max(df.high.iloc[b],row.high) if direction=="SHORT" else min(df.low.iloc[b],row.low))
-            rlo,rhi=sorted([structure,extreme])
-            plan=build_plan(direction,float(row.close),extreme,float(row.atr14),rlo,rhi)
-            if plan: out.append(_result("C4",symbol,direction,row,"confirmed RSI divergence with structure shift",plan=plan,price_pivots=[a,b],rsi_first=rsi_a,rsi_second=rsi_b,structure=structure))
+        if not shifted or _strong_trend_veto(df,i,direction): continue
+        after=df.iloc[b:i+1]
+        if direction=="SHORT":
+            range_low=float(after.low.min()); range_high=structure
+            extreme=float(max(df.high.iloc[b],row.high))
+        else:
+            range_low=structure; range_high=float(after.high.max())
+            extreme=float(min(df.low.iloc[b],row.low))
+        plan=build_plan(direction,float(row.close),extreme,float(row.atr14),range_low,range_high)
+        if plan: out.append(_result("C4",symbol,direction,row,"confirmed RSI divergence plus mandatory structure shift",plan,
+            price_pivots=[a,b],rsi_first=rsi_a,rsi_second=rsi_b,structure=structure))
     return out
