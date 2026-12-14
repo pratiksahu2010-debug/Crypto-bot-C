@@ -28,6 +28,7 @@ def synthetic_c4(direction="SHORT", structure_shift=True):
     data={"open_time":pd.date_range("2025-01-01",periods=n,freq="5min",tz="UTC"),
           "open":[100.0]*n,"high":[100.5]*n,"low":[99.5]*n,"close":[100.0]*n,
           "volume":[1000.0]*n,"atr14":[4.0]*n,"rsi14":[50.0]*n,
+          "ema9":[101.0]*n,"ema21":[100.0]*n,"ema50":[99.0]*n,"vwap_utc":[101.0]*n,
           "adx14":[20.0]*n,"plus_di":[20.0]*n,"minus_di":[15.0]*n,
           "pivot_high":[False]*n,"pivot_low":[False]*n,
           "pivot_high_price":[float("nan")]*n,"pivot_low_price":[float("nan")]*n,
@@ -87,3 +88,21 @@ def test_prepared_prefix_matches_recomputed_prefix_without_lookahead():
                             x.plan.stop_loss if x.plan else None,
                             x.plan.target_1 if x.plan else None) for x in items]
         assert key(actual)==key(expected)
+
+def test_score_components_are_explainable_and_threshold_is_applied(monkeypatch):
+    import engines
+    import numpy as np
+    from config import settings
+    monkeypatch.setattr(engines,"add_indicators",lambda frame:frame.copy())
+    monkeypatch.setattr(engines,"same_time_slot_rvol",lambda frame:pd.Series(np.nan,index=frame.index))
+    monkeypatch.setattr(settings,"alert_score_threshold",9.0)
+    assert not any(r.engine=="C4" for r in engines.evaluate_symbol("B-TEST_USDT",synthetic_c4("SHORT",True)))
+    monkeypatch.setattr(settings,"alert_score_threshold",8.0)
+    results=engines.evaluate_symbol("B-TEST_USDT",synthetic_c4("SHORT",True))
+    signal=next(r for r in results if r.engine=="C4")
+    assert signal.score==8.0
+    assert signal.diagnostics["score_components"]=={
+        "mandatory_divergence_structure_shift":7.0,
+        "vwap_or_ema9_confirmation":1.0
+    }
+    assert signal.diagnostics["score_threshold"]==8.0
