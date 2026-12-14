@@ -9,6 +9,22 @@ log=logging.getLogger(__name__)
 REST_CANDLES="https://public.coindcx.com/market_data/candlesticks"
 WS_URL="wss://stream.coindcx.com"
 
+def normalize_candle_payload(symbol: str, data: dict) -> dict:
+    open_raw=float(data.get("open_time") or data.get("time") or data.get("t"))
+    open_factor=1000 if open_raw<10**12 else 1
+    open_ms=int(open_raw*open_factor)
+    close_raw=data.get("close_time")
+    if close_raw is None:
+        close_ms=open_ms+300000-1
+    else:
+        close_value=float(close_raw)
+        close_factor=1000 if close_value<10**12 else 1
+        close_ms=int(close_value*close_factor)
+    return {"symbol":symbol,"open_time":datetime.fromtimestamp(open_ms/1000,tz=timezone.utc),
+            "close_time":datetime.fromtimestamp(close_ms/1000,tz=timezone.utc),
+            "open":float(data["open"]),"high":float(data["high"]),"low":float(data["low"]),
+            "close":float(data["close"]),"volume":float(data["volume"])}
+
 class CoinDCXFeed:
     def __init__(self, symbols, on_closed_candle):
         self.symbols=symbols
@@ -31,22 +47,10 @@ class CoinDCXFeed:
             try:
                 symbol=str(data.get("pair") or data.get("channel","").split("_5m")[0]).upper()
                 if symbol not in self.symbols: return
-                open_raw=float(data.get("open_time") or data.get("time") or data.get("t"))
-                open_factor=1000 if open_raw<10**12 else 1
-                open_ms=int(open_raw*open_factor)
-                close_raw=data.get("close_time")
-                if close_raw is None:
-                    close_ms=open_ms+300000-1
-                else:
-                    close_value=float(close_raw)
-                    close_factor=1000 if close_value<10**12 else 1
-                    close_ms=int(close_value*close_factor)
-                close_dt=datetime.fromtimestamp(close_ms/1000,tz=timezone.utc)
+                candle=normalize_candle_payload(symbol,data)
+                close_dt=candle["close_time"]
                 if close_dt.timestamp()>time.time()+2: return
                 if time.time()-close_dt.timestamp()>settings.max_candle_age_seconds: return
-                candle={"symbol":symbol,"open_time":datetime.fromtimestamp(open_ms/1000,tz=timezone.utc),
-                        "close_time":close_dt,"open":float(data["open"]),"high":float(data["high"]),
-                        "low":float(data["low"]),"close":float(data["close"]),"volume":float(data["volume"])}
                 key=(symbol,candle["open_time"].isoformat())
                 fingerprint=(candle["open"],candle["high"],candle["low"],candle["close"],candle["volume"])
                 if self.last_event.get(key)==fingerprint: return
