@@ -11,6 +11,10 @@ services:
         value: production
       - key: SCAN_ENABLED
         value: "false"
+      - key: SIGNAL_ONLY
+        value: "true"
+      - key: ORDERS_ENABLED
+        value: "false"
       - key: DATABASE_URL
         sync: false
       - key: TELEGRAM_BOT_TOKEN
