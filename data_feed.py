@@ -21,20 +21,27 @@ def extract_candle_items(message):
     return [],outer_channel
 
 def normalize_candle_payload(symbol: str, data: dict) -> dict:
-    open_raw=float(data.get("open_time") or data.get("time") or data.get("t"))
+    open_value=data.get("open_time",data.get("time",data.get("t")))
+    if open_value is None: raise ValueError("candle has no open timestamp")
+    open_raw=float(open_value)
     open_factor=1000 if open_raw<10**12 else 1
     open_ms=int(round(open_raw*open_factor))
-    close_raw=data.get("close_time")
+    close_raw=data.get("close_time",data.get("T"))
     if close_raw is None:
         close_ms=open_ms+300000-1
     else:
         close_value=float(close_raw)
         close_factor=1000 if close_value<10**12 else 1
         close_ms=int(round(close_value*close_factor))
+    def field(long_name,short_name):
+        value=data.get(long_name,data.get(short_name))
+        if value is None: raise ValueError(f"candle has no {long_name} value")
+        return float(value)
     candle={"symbol":symbol,"open_time":datetime.fromtimestamp(open_ms/1000,tz=timezone.utc),
             "close_time":datetime.fromtimestamp(close_ms/1000,tz=timezone.utc),
-            "open":float(data["open"]),"high":float(data["high"]),"low":float(data["low"]),
-            "close":float(data["close"]),"volume":float(data["volume"])}
+            "open":field("open","o"),"high":field("high","h"),"low":field("low","l"),
+            "close":field("close","c"),"volume":field("volume","v"),
+            "exchange_closed":data.get("x") if isinstance(data.get("x"),bool) else None}
     if candle["close_time"]<=candle["open_time"] or not 299.0<=(
         candle["close_time"]-candle["open_time"]).total_seconds()<=301.0:
         raise ValueError("CoinDCX candle timestamps do not describe a five-minute bar")
@@ -133,6 +140,9 @@ class CoinDCXFeed:
         if candle is None: return
         close_ts=candle["close_time"].timestamp()
         if close_ts>time.time()+0.1: return
+        if candle.get("exchange_closed") is False:
+            log.debug("Ignoring non-final CoinDCX candle symbol=%s open=%s",candle["symbol"],candle["open_time"])
+            return
         if time.time()-close_ts>settings.max_candle_age_seconds: return
         fingerprint=(candle["open"],candle["high"],candle["low"],candle["close"],candle["volume"])
         if key in self.last_event: return
