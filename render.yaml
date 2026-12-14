@@ -27,3 +27,9 @@ services:
         sync: false
       - key: UNIVERSE_SYMBOLS
         sync: false
+      - key: BTC_CONTEXT_SYMBOL
+        value: B-BTC_USDT
+      - key: TAKER_DELTA_SYMBOL_LIMIT
+        value: "25"
+      - key: HOURLY_LEVEL_NEAR_ATR
+        value: "0.25"
