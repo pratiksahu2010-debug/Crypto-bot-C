@@ -44,7 +44,11 @@ async def _dispatch_candle(candle):
     runtime["frames"][symbol]=frame
     runtime["last_candle"][symbol]=candle["close_time"]
     try:
-        await runtime["store"].process_candle(symbol,candle)
+        try:
+            await runtime["store"].process_candle(symbol,candle)
+        except Exception as exc:
+            log.warning("Outcome update deferred because Neon is unavailable: %s",exc)
+            runtime["store"].pool=None
         results=evaluate_symbol(symbol,frame)
         for result in results:
             if result.direction is None or result.plan is None: continue
@@ -61,7 +65,7 @@ async def _queue_worker():
             for row in rows:
                 try:
                     await runtime["telegram"].send(row["payload"])
-                    await runtime["store"].mark_delivered(row["id"])
+                    await runtime["store"].mark_delivered(row["id"],row["signal_id"])
                 except Exception as exc:
                     await runtime["store"].mark_failed(row["id"],str(exc))
                     log.warning("Telegram delivery queued for retry: %s",exc)
