@@ -20,7 +20,9 @@ async def build(limit: int, minimum: float):
                     r=await client.get(INSTRUMENT,params={"pair":pair,"margin_currency_short_name":"USDT"})
                     r.raise_for_status()
                     info=r.json().get("instrument",{})
-                    return info.get("status")=="active" and info.get("kind")=="perpetual" and info.get("margin_currency_short_name")=="USDT"
+                    return (info.get("status")=="active" and info.get("kind")=="perpetual"
+                        and info.get("margin_currency_short_name")=="USDT"
+                        and info.get("exit_only") is False and info.get("pair")==pair)
                 except Exception:
                     return False
         candidates=[]
