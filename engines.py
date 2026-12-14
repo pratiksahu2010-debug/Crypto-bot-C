@@ -93,35 +93,48 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
     row=df.iloc[i]
     if not np.isfinite(row.atr14) or row.atr14<=0 or not np.isfinite(row.rsi14): return []
     out=[]
-    # C1: any sweep in the last three completed candles, followed by a completed reclaim now.
-    levels=_levels(df,i)
+    # C1: evaluate each level as it existed immediately before each candidate sweep.
+    # This matters for current-session highs/lows, which change as new candles print.
     sweep_start=max(0,i-settings.c1_reclaim_bars+1)
-    for name,(level,range_low,range_high) in levels.items():
-        direction = "SHORT" if name.endswith("H") else "LONG"
-        reclaim=(row.close>level) if direction=="LONG" else (row.close<level)
-        if not reclaim: continue
-        sweep_candidates=[]
+    level_names=set()
+    levels_by_bar={}
+    for j in range(sweep_start,i+1):
+        levels_by_bar[j]=_levels(df,j)
+        level_names.update(levels_by_bar[j].keys())
+    for name in sorted(level_names):
+        direction="SHORT" if name.endswith("H") else "LONG"
+        candidates=[]
         for j in range(sweep_start,i+1):
+            level_info=levels_by_bar[j].get(name)
+            if level_info is None: continue
+            level,range_low,range_high=level_info
             bar=df.iloc[j]
             swept=(bar.low<level) if direction=="LONG" else (bar.high>level)
-            if not swept: continue
+            reclaimed=(row.close>level) if direction=="LONG" else (row.close<level)
+            if not swept or not reclaimed: continue
             candle_range=max(float(bar.high-bar.low),1e-12)
             wick=(min(bar.open,bar.close)-bar.low) if direction=="LONG" else (bar.high-max(bar.open,bar.close))
-            if float(wick)/candle_range>=settings.c1_min_wick_ratio: sweep_candidates.append(j)
-        if not sweep_candidates: continue
-        first=sweep_candidates[-1]
-        extreme=float(df.low.iloc[first:i+1].min() if direction=="LONG" else df.high.iloc[first:i+1].max())
+            wick_ratio=float(wick)/candle_range
+            if wick_ratio>=settings.c1_min_wick_ratio:
+                candidates.append((j,float(level),float(range_low),float(range_high),wick_ratio))
+        if not candidates: continue
+        sweep_bar,level,range_low,range_high,wick_ratio=candidates[-1]
+        extreme=float(df.low.iloc[sweep_bar:i+1].min() if direction=="LONG" else df.high.iloc[sweep_bar:i+1].max())
         if _strong_trend_veto(df,i,direction,symbol,"C1"): continue
         plan=build_plan(direction,float(row.close),extreme,float(row.atr14),range_low,range_high)
         if plan:
-            sweep_rvol=float(df.rvol.iloc[first]) if np.isfinite(df.rvol.iloc[first]) else None
+            sweep_rvol=float(df.rvol.iloc[sweep_bar]) if np.isfinite(df.rvol.iloc[sweep_bar]) else None
             components={"mandatory_sweep_reclaim":settings.engine_setup_base_score}
             if sweep_rvol is not None and sweep_rvol>=settings.rvol_support_threshold:
                 components["sweep_candle_rvol"]=settings.supporting_evidence_points
             if _vwap_ema_confirmation(df,i,direction):
                 components["vwap_or_ema9_confirmation"]=settings.supporting_evidence_points
-            out.append(_result("C1",symbol,direction,row,f"{name} sweep and reclaim within {settings.c1_reclaim_bars} completed candles",plan,score_components=components,
-                level=level,sweep_bar=first,reclaim_bars=i-first+1,wick_ratio=float((min(df.open.iloc[first],df.close.iloc[first])-df.low.iloc[first] if direction=="LONG" else df.high.iloc[first]-max(df.open.iloc[first],df.close.iloc[first])))/max(float(df.high.iloc[first]-df.low.iloc[first]),1e-12),rvol=sweep_rvol,reclaim_rvol=float(row.rvol) if np.isfinite(row.rvol) else None))
+            out.append(_result("C1",symbol,direction,row,
+                f"{name} sweep and reclaim within {settings.c1_reclaim_bars} completed candles",plan,
+                score_components=components,level=level,sweep_bar=sweep_bar,
+                reclaim_bars=i-sweep_bar+1,wick_ratio=wick_ratio,rvol=sweep_rvol,
+                reclaim_rvol=float(row.rvol) if np.isfinite(row.rvol) else None,
+                reference_range={"low":range_low,"high":range_high}))
         else:
             log.debug("Bot C rejection engine=C1 symbol=%s direction=%s reason=invalid_reference_range_stop_distance_or_reward_risk",symbol,direction)
     # C2: confirmed equal pivots; sweep may occur on any of the last three completed bars.
