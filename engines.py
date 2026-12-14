@@ -59,8 +59,8 @@ def _strong_trend_veto(df, i, direction):
     if not widening: return False
     # Do not veto when the reversal already has exhaustion evidence at the documented RSI extremes.
     if direction=="LONG":
-        return float(row.minus_di)>float(row.plus_di) and float(row.rsi14)>=40
-    return float(row.plus_di)>float(row.minus_di) and float(row.rsi14)<=60
+        return float(row.minus_di)>float(row.plus_di) and float(row.rsi14)>=settings.strong_trend_exhaustion_long_rsi
+    return float(row.plus_di)>float(row.minus_di) and float(row.rsi14)<=settings.strong_trend_exhaustion_short_rsi
 
 def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult]:
     if len(df)<80: return []
