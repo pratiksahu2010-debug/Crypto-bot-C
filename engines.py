@@ -1,9 +1,12 @@
+import logging
 import numpy as np
 import pandas as pd
-from indicators import add_indicators, same_time_slot_rvol
+from indicators import add_indicators, same_time_slot_rvol, recent_gap_reason
 from models import EngineResult
 from config import settings
 from trade_manager import build_plan
+
+log=logging.getLogger(__name__)
 
 def _result(engine, symbol, direction, row, reason, plan, score_components=None, **diag):
     def safe(value):
@@ -64,6 +67,10 @@ def _strong_trend_veto(df, i, direction):
 
 def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult]:
     if len(df)<80: return []
+    gap_reason=recent_gap_reason(df,80)
+    if gap_reason:
+        log.warning("Symbol %s not evaluated: %s",symbol,gap_reason)
+        return []
     i=len(df)-1
     row=df.iloc[i]
     if not np.isfinite(row.atr14) or row.atr14<=0 or not np.isfinite(row.rsi14): return []
