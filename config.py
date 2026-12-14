@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     signal_only: bool = True
     orders_enabled: bool = False
     tradingview_exchange_prefix: str = "DELTAIN"
+    btc_context_symbol: str = "B-BTC_USDT"
+    taker_delta_symbol_limit: int = 25
+    hourly_level_near_atr: float = 0.25
     alert_retry_seconds: int = 10
     alert_batch_size: int = 20
     taker_fee_rate: float = 0.0005
@@ -75,6 +78,12 @@ class Settings(BaseSettings):
             raise ValueError("strategy score components must be between 0 and 10")
         if not 0 < self.feed_stale_ratio <= 1:
             raise ValueError("FEED_STALE_RATIO must be greater than 0 and at most 1")
+        if not 0 <= self.taker_delta_symbol_limit <= 100:
+            raise ValueError("TAKER_DELTA_SYMBOL_LIMIT must be between 0 and 100")
+        if self.hourly_level_near_atr <= 0:
+            raise ValueError("HOURLY_LEVEL_NEAR_ATR must be positive")
+        if not self.btc_context_symbol.strip():
+            raise ValueError("BTC_CONTEXT_SYMBOL cannot be blank")
         if not 1 <= self.max_universe_size <= 100:
             raise ValueError("MAX_UNIVERSE_SIZE must be between 1 and 100")
         if self.time_stop_candles < 1 or self.c1_reclaim_bars < 1 or self.c2_reclaim_bars < 1 or self.c3_reentry_bars < 1:
