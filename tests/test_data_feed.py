@@ -89,3 +89,22 @@ async def test_taker_delta_ignores_symbols_outside_bounded_trade_subscription():
     await feed._handle_trade_message({"data":{"s":"B-TOKEN39_USDT","T":1705514400000,"q":"1","p":"100"}})
     assert feed.trade_delta=={}
     await feed.close()
+
+@pytest.mark.asyncio
+async def test_candle_dedup_cache_prunes_old_entries_per_symbol():
+    received=[]
+    feed=CoinDCXFeed(["B-BTC_USDT","B-ETH_USDT"],lambda candle: _append(received,candle))
+    now=datetime.now(timezone.utc)
+    old=(now-timedelta(minutes=40)).isoformat()
+    feed.last_event[("B-BTC_USDT",old)]=(1,2,1,2,3)
+    feed.last_event[("B-ETH_USDT",old)]=(1,2,1,2,3)
+    candle={"symbol":"B-BTC_USDT","open_time":now-timedelta(minutes=5),
+            "close_time":now-timedelta(seconds=1),"open":100.0,"high":101.0,
+            "low":99.0,"close":100.5,"volume":10.0}
+    key=(candle["symbol"],candle["open_time"].isoformat())
+    feed.pending_candles[key]=candle
+    await feed._finalize_pending(key)
+    assert ("B-BTC_USDT",old) not in feed.last_event
+    assert ("B-ETH_USDT",old) in feed.last_event
+    assert len(received)==1
+    await feed.close()
