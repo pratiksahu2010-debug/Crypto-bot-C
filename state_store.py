@@ -87,7 +87,7 @@ class Store:
                 self.retry_after=time.monotonic()+10.0
         if signal_id in self.memory_signals: return False
         self.memory_signals[signal_id]=record
-        self.memory_queue[signal_id]={"payload":payload,"attempts":0,"next_attempt":0.0,"delivered":False,"last_error":None}
+        self.memory_queue[signal_id]={"payload":payload,"attempts":0,"next_attempt":0.0,"created_at":time.monotonic(),"delivered":False,"last_error":None}
         return True
     async def pending_alerts(self, limit: int):
         if await self.ensure_connected():
@@ -101,9 +101,9 @@ class Store:
                 self.pool=None
                 self.retry_after=time.monotonic()+10.0
         now=time.monotonic()
-        rows=[{"id":"mem:"+sid,"signal_id":sid,"payload":q["payload"]}
-              for sid,q in self.memory_queue.items() if not q["delivered"] and q["next_attempt"]<=now]
-        return rows[:limit]
+        pending=[(sid,q) for sid,q in self.memory_queue.items() if not q["delivered"] and q["next_attempt"]<=now]
+        pending.sort(key=lambda item:item[1].get("created_at",0.0),reverse=True)
+        return [{"id":"mem:"+sid,"signal_id":sid,"payload":q["payload"]} for sid,q in pending[:limit]]
     async def mark_delivered(self, queue_id, signal_id=None):
         if str(queue_id).startswith("mem:"):
             sid=str(queue_id)[4:]
