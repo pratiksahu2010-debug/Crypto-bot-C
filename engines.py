@@ -152,8 +152,8 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
         if not settings.c2_sweep_min_atr*row.atr14<=overshoot<=settings.c2_sweep_max_atr*row.atr14: continue
         swept_rows=window[window.low<level] if direction=="LONG" else window[window.high>level]
         if swept_rows.empty: continue
-        sweep_time=swept_rows.index[-1]
-        extreme=float(window.low.min() if direction=="LONG" else window.high.max())
+        sweep_time=int(swept_rows.low.idxmin() if direction=="LONG" else swept_rows.high.idxmax())
+        extreme=float(swept_rows.low.min() if direction=="LONG" else swept_rows.high.max())
         if _strong_trend_veto(df,i,direction,symbol,"C2"): continue
         # Equal-level range is the confirmed equal level to the opposite extreme of the prior 50-bar structure.
         structure=df.iloc[start:i]
