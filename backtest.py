@@ -125,7 +125,7 @@ def run_backtest(symbol: str, candles: pd.DataFrame, config: BacktestConfig | No
         return {"trades":[],"trade_count":0,"win_rate":0.0,"net_expectancy":0.0,"profit_factor":0.0,"max_drawdown":0.0}
     returns=[t["net_return"] for t in trades]
     wins=[x for x in returns if x>0]; losses=[x for x in returns if x<0]
-    pf=sum(wins)/abs(sum(losses)) if losses else float("inf")
+    pf=sum(wins)/abs(sum(losses)) if losses else None
     equity=peak=1.0; max_dd=0.0
     for ret in returns:
         equity*=1+ret; peak=max(peak,equity); max_dd=max(max_dd,(peak-equity)/peak)
