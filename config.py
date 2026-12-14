@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     max_candle_age_seconds: int = 420
     feed_stale_ratio: float = 0.25
     scan_enabled: bool = False
+    signal_only: bool = True
+    orders_enabled: bool = False
     tradingview_exchange_prefix: str = "DELTAIN"
     alert_retry_seconds: int = 10
     alert_batch_size: int = 20
