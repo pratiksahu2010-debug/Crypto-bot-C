@@ -81,7 +81,7 @@ async def lifespan(app: FastAPI):
                     else: log.warning("Symbol %s not evaluated: only %s historical candles",symbol,len(frame))
                 except Exception as exc:
                     log.error("Symbol %s not evaluated: historical backfill failed: %s",symbol,exc)
-        await asyncio.gather(*(load_history(symbol) for symbol in symbols)
+        await asyncio.gather(*(load_history(symbol) for symbol in symbols))
         runtime["queue_task"]=asyncio.create_task(_queue_worker())
         runtime["task"]=asyncio.create_task(feed.run())
         runtime["started"]=True
