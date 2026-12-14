@@ -25,7 +25,14 @@ class Telegram:
               f"Entry: {payload['entry']}\nSL: {payload['stop_loss']}\n"
               f"T1: {payload['target_1']}\nT2: {payload['target_2']}\n"
               f"R:R to T1: {payload.get('reward_risk_t1','see signal plan')}\n"
-              f"Reason: {payload['reason']}\nSignal ID: {sid}")
+              f"Reason: {payload['reason']}\n")
+        if payload.get("taker_delta_flip"):
+            text+="5m taker delta: flipped against the sweep direction\\n"
+        if payload.get("hourly_level") is not None:
+            text+=f"Nearby {payload.get('hourly_level_type','1h')} level: {payload['hourly_level']} (distance {payload.get('hourly_level_distance_atr',0):.2f} ATR)\\n"
+        if payload.get("market_warning"):
+            text+=f"⚠️ Market warning: {payload['market_warning']}\\n"
+        text+=f"Signal ID: {sid}"
         async with self.session.post(url,json={"chat_id":settings.telegram_chat_id,"text":text,"reply_markup":{"inline_keyboard":buttons}}) as resp:
             data=await resp.json()
             if resp.status>=300 or not data.get("ok"): raise RuntimeError(f"Telegram send failed: HTTP {resp.status} {data}")
