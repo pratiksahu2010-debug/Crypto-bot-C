@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     taker_fee_rate: float = 0.0005
     slippage_rate: float = 0.0002
     # Strategy defaults from the Bot C specification; all can be overridden via environment.
+    min_closed_signals_for_optimization: int = 100
     alert_score_threshold: float = 7.0
     engine_setup_base_score: float = 7.0
     supporting_evidence_points: float = 1.0
