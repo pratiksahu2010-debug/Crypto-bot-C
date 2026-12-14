@@ -145,7 +145,7 @@ class Store:
             sid=str(queue_id)[4:]
             if sid in self.memory_queue:
                 q=self.memory_queue[sid]; q["attempts"]+=1; q["last_error"]=error[:1000]
-                q["next_attempt"]=time.monotonic()+min(900,10*(2**min(max(0,q["attempts"]-1),6)))
+                q["next_attempt"]=time.monotonic()+min(900,settings.alert_retry_seconds*(2**min(max(0,q["attempts"]-1),6)))
             return
         if self.pool:
             try:
