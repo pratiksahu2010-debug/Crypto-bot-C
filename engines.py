@@ -57,10 +57,8 @@ def _strong_trend_veto(df, i, direction):
         return float(row.minus_di)>float(row.plus_di) and float(row.rsi14)>=40
     return float(row.plus_di)>float(row.minus_di) and float(row.rsi14)<=60
 
-def evaluate_symbol(symbol: str, raw: pd.DataFrame) -> list[EngineResult]:
-    if len(raw)<80: return []
-    df=add_indicators(raw)
-    df["rvol"]=same_time_slot_rvol(df)
+def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult]:
+    if len(df)<80: return []
     i=len(df)-1
     row=df.iloc[i]
     if not np.isfinite(row.atr14) or row.atr14<=0 or not np.isfinite(row.rsi14): return []
@@ -91,13 +89,22 @@ def evaluate_symbol(symbol: str, raw: pd.DataFrame) -> list[EngineResult]:
     # C2: confirmed equal pivots; sweep may occur on any of the last three completed bars.
     start=max(0,i-50)
     for col,direction in (("pivot_low","LONG"),("pivot_high","SHORT")):
-        piv=[p for p in _pivot_indices(df.iloc[:i],col) if p>=start]
+        piv=[p for p in _pivot_indices(df.iloc[:i+1],col) if p>=start]
         if len(piv)<2: continue
-        a,b=piv[-2],piv[-1]
-        pa=float(df.low.iloc[a] if direction=="LONG" else df.high.iloc[a])
-        pb=float(df.low.iloc[b] if direction=="LONG" else df.high.iloc[b])
+        pairs=[]
+        for right_pos in range(len(piv)-1,0,-1):
+            b_candidate=piv[right_pos]
+            pb_candidate=float(df.pivot_low_price.iloc[b_candidate] if direction=="LONG" else df.pivot_high_price.iloc[b_candidate])
+            for left_pos in range(right_pos-1,-1,-1):
+                a_candidate=piv[left_pos]
+                pa_candidate=float(df.pivot_low_price.iloc[a_candidate] if direction=="LONG" else df.pivot_high_price.iloc[a_candidate])
+                if abs(pa_candidate-pb_candidate)<=0.15*row.atr14:
+                    pairs=[(a_candidate,b_candidate,pa_candidate,pb_candidate)]
+                    break
+            if pairs: break
+        if not pairs: continue
+        a,b,pa,pb=pairs[0]
         level=(pa+pb)/2
-        if abs(pa-pb)>0.15*row.atr14: continue
         reclaim=(row.close>level) if direction=="LONG" else (row.close<level)
         if not reclaim: continue
         window=df.iloc[sweep_start:i+1]
@@ -137,20 +144,21 @@ def evaluate_symbol(symbol: str, raw: pd.DataFrame) -> list[EngineResult]:
                     range_high=hi,range_low=lo,breakout_bar=j,breakout_rvol=breakout_rvol,weak_breakout_volume=weak_volume))
                 break
     # C4: confirmed price/RSI divergence and a close through intervening structure.
-    highs=_pivot_indices(df.iloc[:i],"pivot_high")
-    lows=_pivot_indices(df.iloc[:i],"pivot_low")
+    highs=_pivot_indices(df.iloc[:i+1],"pivot_high")
+    lows=_pivot_indices(df.iloc[:i+1],"pivot_low")
     for piv,direction,rsi_col in ((highs,"SHORT","rsi_pivot_high"),(lows,"LONG","rsi_pivot_low")):
         if len(piv)<2: continue
         a,b=piv[-2],piv[-1]
-        rsi_pivots=_pivot_indices(df.iloc[:i],rsi_col)
+        rsi_pivots=_pivot_indices(df.iloc[:i+1],rsi_col)
         def nearest_rsi_pivot(price_pivot):
             candidates=[p for p in rsi_pivots if abs(p-price_pivot)<=3]
             return min(candidates,key=lambda p:abs(p-price_pivot)) if candidates else None
         ra,rb=nearest_rsi_pivot(a),nearest_rsi_pivot(b)
         if ra is None or rb is None or ra==rb: continue
-        rsi_a,rsi_b=float(df.rsi14.iloc[ra]),float(df.rsi14.iloc[rb])
-        price_a=float(df.high.iloc[a] if direction=="SHORT" else df.low.iloc[a])
-        price_b=float(df.high.iloc[b] if direction=="SHORT" else df.low.iloc[b])
+        rsi_value_col="rsi_pivot_high_value" if direction=="SHORT" else "rsi_pivot_low_value"
+        rsi_a,rsi_b=float(df[rsi_value_col].iloc[ra]),float(df[rsi_value_col].iloc[rb])
+        price_col="pivot_high_price" if direction=="SHORT" else "pivot_low_price"
+        price_a,price_b=float(df[price_col].iloc[a]),float(df[price_col].iloc[b])
         divergent=(price_b>price_a and rsi_b<=rsi_a-3 and rsi_a>60) if direction=="SHORT" else (price_b<price_a and rsi_b>=rsi_a+3 and rsi_a<40)
         between=df.iloc[a+1:b]
         if not divergent or between.empty: continue
@@ -158,13 +166,22 @@ def evaluate_symbol(symbol: str, raw: pd.DataFrame) -> list[EngineResult]:
         shifted=(row.close<structure) if direction=="SHORT" else (row.close>structure)
         if not shifted or _strong_trend_veto(df,i,direction): continue
         after=df.iloc[b:i+1]
+        after=df.iloc[max(0,b-3):i+1]
         if direction=="SHORT":
             range_low=float(after.low.min()); range_high=structure
-            extreme=float(max(df.high.iloc[b],row.high))
+            extreme=float(after.high.max())
         else:
             range_low=structure; range_high=float(after.high.max())
-            extreme=float(min(df.low.iloc[b],row.low))
+            extreme=float(after.low.min())
         plan=build_plan(direction,float(row.close),extreme,float(row.atr14),range_low,range_high)
         if plan: out.append(_result("C4",symbol,direction,row,"confirmed RSI divergence plus mandatory structure shift",plan,
             price_pivots=[a,b],rsi_pivots=[ra,rb],rsi_first=rsi_a,rsi_second=rsi_b,structure=structure))
     return out
+
+
+def evaluate_symbol(symbol: str, raw: pd.DataFrame) -> list[EngineResult]:
+    """Prepare causal indicators once, then evaluate the latest completed candle."""
+    if len(raw)<80: return []
+    df=add_indicators(raw)
+    df["rvol"]=same_time_slot_rvol(df)
+    return evaluate_prepared_symbol(symbol,df)
