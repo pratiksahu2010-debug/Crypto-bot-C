@@ -180,3 +180,15 @@ def test_recent_missing_5m_interval_blocks_evaluation(monkeypatch,caplog):
     results=__import__("engines").evaluate_symbol("B-TEST_USDT",df)
     assert results==[]
     assert "not evaluated" in caplog.text
+
+def test_strong_trend_veto_requires_adx_and_widening_di_spread():
+    from engines import _strong_trend_veto
+    df=indicated_frame()
+    df.loc[98,"adx14"]=35.0; df.loc[99,"adx14"]=35.0
+    df.loc[98,"plus_di"]=30.0; df.loc[98,"minus_di"]=20.0
+    df.loc[99,"plus_di"]=30.0; df.loc[99,"minus_di"]=20.0
+    assert not _strong_trend_veto(df,99,"SHORT")  # ADX alone is not a veto.
+    df.loc[98,"plus_di"]=25.0; df.loc[98,"minus_di"]=20.0
+    assert _strong_trend_veto(df,99,"SHORT")  # Widening prevailing bullish DI, no exhaustion.
+    df.loc[99,"rsi14"]=65.0
+    assert not _strong_trend_veto(df,99,"SHORT")  # RSI exhaustion cancels the veto.
