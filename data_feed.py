@@ -195,6 +195,9 @@ class CoinDCXFeed:
                 bucket=stamp.replace(minute=(stamp.minute//5)*5,second=0,microsecond=0)
                 key=(symbol,bucket.isoformat())
                 self.trade_delta[key]=self.trade_delta.get(key,0.0)+sign*quantity
+                cutoff=bucket-timedelta(minutes=15)
+                self.trade_delta={k:v for k,v in self.trade_delta.items()
+                                  if k[0]!=symbol or datetime.fromisoformat(k[1])>=cutoff}
             except (TypeError,ValueError,OverflowError):
                 log.debug("Ignoring malformed CoinDCX futures trade event: %s",item)
     async def backfill(self,symbol: str,limit: int=500) -> pd.DataFrame:
