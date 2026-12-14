@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     c1_reclaim_bars: int = 3
     c1_min_wick_ratio: float = 0.50
     rvol_support_threshold: float = 1.3
+    rvol_lookback_days: int = 10
     c2_lookback_bars: int = 50
     c2_equal_pivot_atr: float = 0.15
     c2_sweep_min_atr: float = 0.05
