@@ -1,4 +1,5 @@
 from functools import cached_property
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
@@ -49,6 +50,28 @@ class Settings(BaseSettings):
     max_stop_atr: float = 1.5
     min_reward_risk: float = 1.5
     time_stop_candles: int = 8
+
+    @model_validator(mode="after")
+    def validate_strategy_settings(self):
+        if not 0 <= self.alert_score_threshold <= 10:
+            raise ValueError("ALERT_SCORE_THRESHOLD must be between 0 and 10")
+        if not 0 <= self.engine_setup_base_score <= 10 or not 0 <= self.supporting_evidence_points <= 10:
+            raise ValueError("strategy score components must be between 0 and 10")
+        if not 0 < self.feed_stale_ratio <= 1:
+            raise ValueError("FEED_STALE_RATIO must be greater than 0 and at most 1")
+        if not 1 <= self.max_universe_size <= 100:
+            raise ValueError("MAX_UNIVERSE_SIZE must be between 1 and 100")
+        if self.time_stop_candles < 1 or self.c1_reclaim_bars < 1 or self.c2_reclaim_bars < 1 or self.c3_reentry_bars < 1:
+            raise ValueError("bar windows and time stop must be positive")
+        if self.max_stop_atr <= 0 or self.min_reward_risk <= 0 or self.stop_buffer_atr < 0:
+            raise ValueError("trade-management ATR/RR settings are invalid")
+        if self.c2_lookback_bars < 2 or self.c3_range_lookback < 2:
+            raise ValueError("lookback settings are too small")
+        if not 0 <= self.c1_min_wick_ratio <= 1:
+            raise ValueError("C1 wick ratio must be between 0 and 1")
+        if not 0 <= self.c2_sweep_min_atr < self.c2_sweep_max_atr:
+            raise ValueError("C2 sweep ATR bounds are invalid")
+        return self
 
     @cached_property
     def symbols(self) -> list[str]:
