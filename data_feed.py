@@ -98,7 +98,7 @@ class CoinDCXFeed:
         if close_ts>time.time()+0.1: return
         if time.time()-close_ts>settings.max_candle_age_seconds: return
         fingerprint=(candle["open"],candle["high"],candle["low"],candle["close"],candle["volume"])
-        if self.last_event.get(key)==fingerprint: return
+        if key in self.last_event: return
         self.last_event[key]=fingerprint
         self.last_event_at[candle["symbol"]]=time.time()
         if len(self.last_event)>5000:
