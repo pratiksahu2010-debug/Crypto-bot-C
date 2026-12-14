@@ -22,7 +22,16 @@ async def _dispatch_candle(candle):
     symbol=candle["symbol"]
     frame=runtime["frames"].get(symbol)
     row={k:candle[k] for k in ("open_time","open","high","low","close","volume")}
-    if frame is None: return
+    if frame is None:
+        try:
+            frame=await runtime["feed"].backfill(symbol,settings.candle_history)
+            if len(frame)<80:
+                log.warning("Symbol %s remains unavailable: insufficient recovered history",symbol)
+                return
+            runtime["frames"][symbol]=frame
+        except Exception:
+            log.exception("Symbol %s remains unavailable: retrying history recovery on a later candle",symbol)
+            return
     if not frame.empty:
         previous=pd.Timestamp(frame.open_time.iloc[-1])
         current=pd.Timestamp(candle["open_time"])
@@ -97,7 +106,9 @@ async def lifespan(app: FastAPI):
             async with semaphore:
                 try:
                     frame=await feed.backfill(symbol,settings.candle_history)
-                    if len(frame)>=80: runtime["frames"][symbol]=frame
+                    if len(frame)>=80:
+                        runtime["frames"][symbol]=frame
+                        runtime["last_candle"][symbol]=pd.Timestamp(frame.open_time.iloc[-1]).to_pydatetime()+pd.Timedelta(minutes=5)
                     else: log.warning("Symbol %s not evaluated: only %s historical candles",symbol,len(frame))
                 except Exception as exc:
                     log.error("Symbol %s not evaluated: historical backfill failed: %s",symbol,exc)
