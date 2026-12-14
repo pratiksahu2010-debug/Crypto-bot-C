@@ -1,4 +1,5 @@
 import json, logging, time
+from datetime import datetime
 import asyncpg
 from config import settings
 from models import EngineResult
@@ -12,6 +13,7 @@ class Store:
         self.pool=None
         self.memory_signals={}
         self.memory_queue={}
+        self.memory_delivered=set()
     async def connect(self):
         await self.ensure_connected()
     async def ensure_connected(self):
@@ -41,14 +43,18 @@ class Store:
                     await c.execute("""INSERT INTO signals(signal_id,engine,symbol,direction,candle_time,entry,stop_loss,target_1,target_2,score,reason,diagnostics,current_stop)
                       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$7)
                       ON CONFLICT(engine,symbol,direction,candle_time) DO NOTHING""",
-                      sid,p["engine"],p["symbol"],p["direction"],p["candle_time"],p["entry"],p["stop_loss"],p["target_1"],p["target_2"],p["score"],p["reason"],json.dumps(p.get("diagnostics",{}),default=str))
+                      sid,p["engine"],p["symbol"],p["direction"],datetime.fromisoformat(p["candle_time"]),p["entry"],p["stop_loss"],p["target_1"],p["target_2"],p["score"],p["reason"],json.dumps(p.get("diagnostics",{}),default=str))
                 for sid,q in list(self.memory_queue.items()):
-                    delivered_at="NOW()" if q["delivered"] else "NULL"
+                    delivered_at="NOW()" if q["delivered"] or sid in self.memory_delivered else "NULL"
                     await c.execute(f"""INSERT INTO alert_queue(signal_id,payload,attempts,delivered_at,last_error)
                       VALUES($1,$2::jsonb,$3,{delivered_at},$4)
-                      ON CONFLICT(signal_id) DO NOTHING""",sid,json.dumps(q["payload"]),q["attempts"],q.get("last_error"))
+                      ON CONFLICT(signal_id) DO UPDATE SET delivered_at=COALESCE(alert_queue.delivered_at,EXCLUDED.delivered_at)""",
+                      sid,json.dumps(q["payload"]),q["attempts"],q.get("last_error"))
+                for sid in list(self.memory_delivered):
+                    await c.execute("UPDATE alert_queue SET delivered_at=COALESCE(delivered_at,NOW()) WHERE signal_id=$1",sid)
         self.memory_signals.clear()
         self.memory_queue.clear()
+        self.memory_delivered.clear()
     async def close(self):
         if self.pool: await self.pool.close()
     async def save_signal_and_queue(self, signal_id: str, r: EngineResult):
@@ -91,7 +97,7 @@ class Store:
         rows=[{"id":"mem:"+sid,"signal_id":sid,"payload":q["payload"]}
               for sid,q in self.memory_queue.items() if not q["delivered"] and q["next_attempt"]<=now]
         return rows[:limit]
-    async def mark_delivered(self, queue_id):
+    async def mark_delivered(self, queue_id, signal_id=None):
         if str(queue_id).startswith("mem:"):
             sid=str(queue_id)[4:]
             if sid in self.memory_queue: self.memory_queue[sid]["delivered"]=True
@@ -102,8 +108,9 @@ class Store:
                     await c.execute("UPDATE alert_queue SET delivered_at=NOW(),last_error=NULL WHERE id=$1",int(queue_id))
                 return
             except Exception as exc:
-                log.warning("Could not persist delivery mark; switching to memory: %s",exc)
+                log.warning("Could not persist delivery mark; retaining it in memory: %s",exc)
                 self.pool=None
+                if signal_id: self.memory_delivered.add(signal_id)
     async def mark_failed(self, queue_id, error: str):
         if str(queue_id).startswith("mem:"):
             sid=str(queue_id)[4:]
