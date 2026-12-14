@@ -6,6 +6,11 @@ from models import EngineResult
 
 log=logging.getLogger(__name__)
 
+def gap_aware_stop_fill(stop: float, open_price: float, direction: str) -> float:
+    if direction=="LONG" and open_price<stop: return open_price
+    if direction=="SHORT" and open_price>stop: return open_price
+    return stop
+
 class Store:
     """Neon-first store with volatile in-process fallback while Neon is unreachable."""
     def __init__(self, dsn: str):
@@ -188,6 +193,7 @@ class Store:
                     risk=max(abs(entry-float(row["stop_loss"])),1e-12)
                     bars=int(row["bars_held"])+1
                     high=float(candle["high"]); low=float(candle["low"]); close=float(candle["close"])
+                    open_price=float(candle.get("open",close))
                     if direction=="LONG":
                         mfe=max(float(row["mfe_r"]),(high-entry)/risk); mae=max(float(row["mae_r"]),(entry-low)/risk)
                         stop_hit=low<=stop; first_target=high>=t1; second_target=high>=t2
@@ -199,12 +205,14 @@ class Store:
                     status="OPEN"; exit_price=None; current_stop=stop; t1_hit=bool(row["t1_hit"])
                     if not t1_hit:
                         if stop_hit:
-                            net+=leg(stop,remaining); remaining=0; status="SL"; exit_price=stop
+                            exit_price=gap_aware_stop_fill(stop,open_price,direction)
+                            net+=leg(exit_price,remaining); remaining=0; status="SL"
                         elif first_target:
                             net+=leg(t1,0.5); remaining=0.5; t1_hit=True; current_stop=entry
                             be_hit=(low<=entry) if direction=="LONG" else (high>=entry)
                             if be_hit:
-                                net+=leg(entry,remaining); remaining=0; status="T1_BE"; exit_price=entry
+                                exit_price=gap_aware_stop_fill(entry,open_price,direction)
+                                net+=leg(exit_price,remaining); remaining=0; status="T1_BE"
                             elif second_target:
                                 net+=leg(t2,remaining); remaining=0; status="T2"; exit_price=t2
                             elif bars>=time_stop:
@@ -214,7 +222,8 @@ class Store:
                     else:
                         be_hit=(low<=current_stop) if direction=="LONG" else (high>=current_stop)
                         if be_hit:
-                            net+=leg(current_stop,remaining); remaining=0; status="T1_BE"; exit_price=current_stop
+                            exit_price=gap_aware_stop_fill(current_stop,open_price,direction)
+                            net+=leg(exit_price,remaining); remaining=0; status="T1_BE"
                         elif second_target:
                             net+=leg(t2,remaining); remaining=0; status="T2"; exit_price=t2
                         elif bars>=time_stop:
@@ -263,7 +272,7 @@ class Store:
                 self.open_signal_symbols.discard(symbol)
                 break
             if open_time<=first: continue
-            candle={"open_time":open_time,"high":float(row.high),"low":float(row.low),"close":float(row.close)}
+            candle={"open_time":open_time,"open":float(row.open),"high":float(row.high),"low":float(row.low),"close":float(row.close)}
             await self.process_candle(symbol,candle)
             async with self.pool.acquire() as c:
                 first=await c.fetchval("SELECT MIN(COALESCE(last_processed_candle,candle_time)) FROM signals WHERE symbol=$1 AND status='OPEN'",symbol)
