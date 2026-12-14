@@ -31,10 +31,21 @@ def normalize_candle_payload(symbol: str, data: dict) -> dict:
         close_value=float(close_raw)
         close_factor=1000 if close_value<10**12 else 1
         close_ms=int(round(close_value*close_factor))
-    return {"symbol":symbol,"open_time":datetime.fromtimestamp(open_ms/1000,tz=timezone.utc),
+    candle={"symbol":symbol,"open_time":datetime.fromtimestamp(open_ms/1000,tz=timezone.utc),
             "close_time":datetime.fromtimestamp(close_ms/1000,tz=timezone.utc),
             "open":float(data["open"]),"high":float(data["high"]),"low":float(data["low"]),
             "close":float(data["close"]),"volume":float(data["volume"])}
+    if candle["close_time"]<=candle["open_time"] or not 299.0<=(
+        candle["close_time"]-candle["open_time"]).total_seconds()<=301.0:
+        raise ValueError("CoinDCX candle timestamps do not describe a five-minute bar")
+    prices=(candle["open"],candle["high"],candle["low"],candle["close"])
+    if any(not pd.notna(x) or x<=0 for x in prices) or candle["volume"]<0:
+        raise ValueError("CoinDCX candle contains invalid OHLCV values")
+    if candle["high"]<max(candle["open"],candle["close"],candle["low"]):
+        raise ValueError("CoinDCX candle high is inconsistent")
+    if candle["low"]>min(candle["open"],candle["close"],candle["high"]):
+        raise ValueError("CoinDCX candle low is inconsistent")
+    return candle
 
 class CoinDCXFeed:
     def __init__(self, symbols, on_closed_candle):
@@ -104,13 +115,13 @@ class CoinDCXFeed:
         if time.time()-close_ts>settings.max_candle_age_seconds: return
         fingerprint=(candle["open"],candle["high"],candle["low"],candle["close"],candle["volume"])
         if key in self.last_event: return
-        self.last_event[key]=fingerprint
-        self.last_event_at[candle["symbol"]]=time.time()
         if len(self.last_event)>5000:
             cutoff=candle["open_time"].timestamp()-2*86400
             self.last_event={k:v for k,v in self.last_event.items()
                              if datetime.fromisoformat(k[1]).timestamp()>=cutoff}
         await self.on_closed_candle(candle)
+        self.last_event[key]=fingerprint
+        self.last_event_at[candle["symbol"]]=time.time()
     async def backfill(self,symbol: str,limit: int=500) -> pd.DataFrame:
         end=int(time.time())
         start=end-limit*300
