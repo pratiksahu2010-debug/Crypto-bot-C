@@ -19,6 +19,24 @@ log=logging.getLogger("bot-c")
 runtime={"store":None,"telegram":None,"feed":None,"task":None,"queue_task":None,"monitor_task":None,"alert_event":None,
          "frames":{},"symbols":[],"feed_symbols":[],"last_candle":{},"symbol_errors":{},"feed_error":None,"started":False}
 
+def _btc_opposition_context(symbol: str, direction: str, candle_time):
+    if symbol==settings.btc_context_symbol: return None
+    btc=runtime["frames"].get(settings.btc_context_symbol)
+    if btc is None or len(btc)<21: return None
+    times=pd.to_datetime(btc.open_time,utc=True)
+    aligned=btc[times==pd.Timestamp(candle_time)]
+    if aligned.empty: return None
+    last_index=aligned.index[-1]
+    closes=btc.loc[:last_index,"close"].astype(float)
+    ema9=closes.ewm(span=9,adjust=False,min_periods=9).mean().iloc[-1]
+    ema21=closes.ewm(span=21,adjust=False,min_periods=21).mean().iloc[-1]
+    if pd.isna(ema9) or pd.isna(ema21) or ema9==ema21: return None
+    trend="BULLISH" if ema9>ema21 else "BEARISH"
+    opposes=(direction=="LONG" and trend=="BEARISH") or (direction=="SHORT" and trend=="BULLISH")
+    return {"symbol":settings.btc_context_symbol,"trend":trend,"ema9":float(ema9),
+            "ema21":float(ema21),"opposes_signal":bool(opposes)}
+
+
 async def _dispatch_candle(candle):
     symbol=candle["symbol"]
     frame=runtime["frames"].get(symbol)
@@ -76,20 +94,11 @@ async def _dispatch_candle(candle):
         results=evaluate_symbol(symbol,frame)
         for result in results:
             if result.direction is None or result.plan is None: continue
-            btc=runtime["frames"].get(settings.btc_context_symbol)
-            if symbol!=settings.btc_context_symbol and btc is not None and len(btc)>=21:
-                btc_times=pd.to_datetime(btc.open_time,utc=True)
-                aligned=btc[btc_times==pd.Timestamp(result.candle_time)]
-                if not aligned.empty:
-                    closes=btc.loc[:aligned.index[-1],"close"].astype(float)
-                    ema9=closes.ewm(span=9,adjust=False,min_periods=9).mean().iloc[-1]
-                    ema21=closes.ewm(span=21,adjust=False,min_periods=21).mean().iloc[-1]
-                    if pd.notna(ema9) and pd.notna(ema21):
-                        trend="BULLISH" if ema9>ema21 else "BEARISH" if ema9<ema21 else "NEUTRAL"
-                        opposes=(result.direction=="LONG" and trend=="BEARISH") or (result.direction=="SHORT" and trend=="BULLISH")
-                        result.diagnostics["btc_context"]={"symbol":settings.btc_context_symbol,"trend":trend,
-                            "ema9":float(ema9),"ema21":float(ema21),"opposes_signal":bool(opposes)}
-                        if opposes: result.diagnostics["market_warning"]="BTC 5m EMA9/EMA21 trend opposes signal"
+            btc_context=_btc_opposition_context(symbol,result.direction,result.candle_time)
+            if btc_context is not None:
+                result.diagnostics["btc_context"]=btc_context
+                if btc_context["opposes_signal"]:
+                    result.diagnostics["market_warning"]="BTC 5m EMA9/EMA21 trend opposes signal"
             key=f"{result.engine}|{symbol}|{result.direction}|{result.candle_time.isoformat()}"
             sid=hashlib.sha256(key.encode()).hexdigest()[:32]
             saved=await runtime["store"].save_signal_and_queue(sid,result)
