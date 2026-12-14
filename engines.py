@@ -23,8 +23,6 @@ def _result(engine, symbol, direction, row, reason, plan, score_components=None,
     diagnostics.update({"score_components":components,"score_threshold":settings.alert_score_threshold,
                         "vetoes":[],"rejection_reasons":[]})
     diagnostics.update(diag)
-    log.info("Bot C signal engine=%s symbol=%s direction=%s score=%.2f components=%s candle=%s",
-             engine,symbol,direction,score,components,row.open_time)
     return EngineResult(engine, symbol, direction, row.open_time, reason, score, plan, diagnostics)
 
 def _vwap_ema_confirmation(row, direction: str) -> bool:
@@ -223,6 +221,9 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
             out.append(_result("C4",symbol,direction,row,"confirmed RSI divergence plus mandatory structure shift",plan,score_components=components,
             price_pivots=[a,b],rsi_pivots=[ra,rb],rsi_first=rsi_a,rsi_second=rsi_b,structure=structure))
     accepted=[result for result in out if result.score>=settings.alert_score_threshold]
+    for result in accepted:
+        log.info("Bot C signal engine=%s symbol=%s direction=%s score=%.2f components=%s candle=%s",
+                 result.engine,result.symbol,result.direction,result.score,result.diagnostics["score_components"],result.candle_time)
     if out and not accepted:
         log.info("Bot C setups below configured score threshold symbol=%s threshold=%.2f scores=%s",
                  symbol,settings.alert_score_threshold,[x.score for x in out])
