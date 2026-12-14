@@ -19,7 +19,7 @@ def run_backtest(symbol: str, candles: pd.DataFrame, config: BacktestConfig | No
     """Chronological replay: signal at completed close, fill next open, stop-first intrabar."""
     cfg=config or BacktestConfig()
     candles=add_indicators(candles)
-    candles["rvol"]=same_time_slot_rvol(candles)
+    candles["rvol"]=same_time_slot_rvol(candles,settings.rvol_lookback_days)
     trades=[]
     seen=set()
     for i in range(80,len(candles)-1):
