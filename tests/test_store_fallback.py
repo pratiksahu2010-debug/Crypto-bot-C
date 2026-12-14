@@ -44,3 +44,10 @@ async def test_outcome_recovery_skips_neon_when_symbol_has_no_open_signals(monke
                         "high":[101.0],"low":[99.0],"close":[100.0]})
     await store.recover_history("B-TEST_USDT",frame)
     assert not called
+
+def test_live_outcome_stop_fill_accounts_for_adverse_open_gaps():
+    from state_store import gap_aware_stop_fill
+    assert gap_aware_stop_fill(99.0,97.0,"LONG")==97.0
+    assert gap_aware_stop_fill(101.0,103.0,"SHORT")==103.0
+    assert gap_aware_stop_fill(99.0,100.0,"LONG")==99.0
+    assert gap_aware_stop_fill(101.0,100.0,"SHORT")==101.0
