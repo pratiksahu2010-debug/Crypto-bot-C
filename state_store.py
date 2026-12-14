@@ -315,6 +315,16 @@ class Store:
               SUM(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP') AND net_return>0) gains,
               ABS(SUM(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP') AND net_return<0)) losses
               FROM signals GROUP BY symbol ORDER BY symbol""")
+            by_engine_symbol=await c.fetch("""SELECT engine,symbol,COUNT(*) total,
+              AVG(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP')) expectancy,
+              COUNT(*) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP')) closed,
+              COUNT(*) FILTER(WHERE status='DATA_GAP') data_gap_unknown,
+              COUNT(*) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP') AND net_return>0) wins,
+              AVG(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP') AND net_return>0) average_win,
+              AVG(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP') AND net_return<0) average_loss,
+              SUM(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP') AND net_return>0) gains,
+              ABS(SUM(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP') AND net_return<0)) losses
+              FROM signals GROUP BY engine,symbol ORDER BY engine,symbol""")
             def enrich(record):
                 item=dict(record)
                 closed=int(item.get("closed") or 0)
@@ -326,4 +336,5 @@ class Store:
                 return item
             data=enrich(overall)
             return {"overall":data,"by_engine":[enrich(x) for x in by_engine],
-                    "by_symbol":[enrich(x) for x in by_symbol],"database":"connected"}
+                    "by_symbol":[enrich(x) for x in by_symbol],
+                    "by_engine_symbol":[enrich(x) for x in by_engine_symbol],"database":"connected"}
