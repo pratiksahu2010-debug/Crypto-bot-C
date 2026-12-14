@@ -164,7 +164,7 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
             components={"mandatory_equal_level_sweep_reclaim":settings.engine_setup_base_score}
             if sweep_rvol is not None and sweep_rvol>=settings.rvol_support_threshold:
                 components["sweep_candle_rvol"]=settings.supporting_evidence_points
-            if _vwap_ema_confirmation(row,direction):
+            if _vwap_ema_confirmation(df,i,direction):
                 components["vwap_or_ema9_confirmation"]=settings.supporting_evidence_points
             out.append(_result("C2",symbol,direction,row,f"equal-pivot sweep and reclaim within {settings.c2_reclaim_bars} completed candles",plan,score_components=components,
                 level=level,pivots=[a,b],sweep_bar=int(sweep_time),sweep_extreme=extreme,overshoot_atr=overshoot/row.atr14,sweep_rvol=sweep_rvol))
@@ -227,7 +227,7 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
             extreme=float(after.low.min())
         plan=build_plan(direction,float(row.close),extreme,float(row.atr14),range_low,range_high)
         if plan:
-            vwap_confirm=_vwap_ema_confirmation(row,direction)
+            vwap_confirm=_vwap_ema_confirmation(df,i,direction)
             components={"mandatory_divergence_structure_shift":settings.engine_setup_base_score}
             if vwap_confirm: components["vwap_or_ema9_confirmation"]=settings.supporting_evidence_points
             out.append(_result("C4",symbol,direction,row,"confirmed RSI divergence plus mandatory structure shift",plan,score_components=components,
