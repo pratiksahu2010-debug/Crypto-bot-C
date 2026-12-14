@@ -29,3 +29,12 @@ class Telegram:
         async with self.session.post(url,json={"chat_id":settings.telegram_chat_id,"text":text,"reply_markup":{"inline_keyboard":buttons}}) as resp:
             data=await resp.json()
             if resp.status>=300 or not data.get("ok"): raise RuntimeError(f"Telegram send failed: HTTP {resp.status} {data}")
+
+    async def send_status(self, text: str):
+        if not settings.telegram_bot_token or not settings.telegram_chat_id:
+            raise RuntimeError("Telegram credentials are not configured")
+        url=f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendMessage"
+        async with self.session.post(url,json={"chat_id":settings.telegram_chat_id,"text":text}) as resp:
+            data=await resp.json()
+            if resp.status>=300 or not data.get("ok"):
+                raise RuntimeError(f"Telegram status alert failed: HTTP {resp.status} {data}")
