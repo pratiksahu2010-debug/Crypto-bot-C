@@ -23,6 +23,8 @@ def _result(engine, symbol, direction, row, reason, plan, score_components=None,
     diagnostics.update({"score_components":components,"score_threshold":settings.alert_score_threshold,
                         "vetoes":[],"rejection_reasons":[]})
     diagnostics.update(diag)
+    log.info("Bot C signal engine=%s symbol=%s direction=%s score=%.2f components=%s candle=%s",
+             engine,symbol,direction,score,components,row.open_time)
     return EngineResult(engine, symbol, direction, row.open_time, reason, score, plan, diagnostics)
 
 def _vwap_ema_confirmation(row, direction: str) -> bool:
@@ -58,7 +60,7 @@ def _levels(df: pd.DataFrame, idx: int) -> dict[str, tuple[float, float, float]]
 def _pivot_indices(frame, col):
     return [i for i,v in enumerate(frame[col].tolist()) if bool(v)]
 
-def _strong_trend_veto(df, i, direction):
+def _strong_trend_veto(df, i, direction, symbol=None, engine=None):
     row=df.iloc[i]
     if not np.isfinite(row.adx14) or row.adx14<=settings.strong_trend_adx or i<2: return False
     spread_now=abs(float(row.plus_di)-float(row.minus_di))
@@ -68,8 +70,13 @@ def _strong_trend_veto(df, i, direction):
     if not widening: return False
     # Do not veto when the reversal already has exhaustion evidence at the documented RSI extremes.
     if direction=="LONG":
-        return float(row.minus_di)>float(row.plus_di) and float(row.rsi14)>=settings.strong_trend_exhaustion_long_rsi
-    return float(row.plus_di)>float(row.minus_di) and float(row.rsi14)<=settings.strong_trend_exhaustion_short_rsi
+        veto=float(row.minus_di)>float(row.plus_di) and float(row.rsi14)>=settings.strong_trend_exhaustion_long_rsi
+    else:
+        veto=float(row.plus_di)>float(row.minus_di) and float(row.rsi14)<=settings.strong_trend_exhaustion_short_rsi
+    if veto:
+        log.info("Bot C veto engine=%s symbol=%s direction=%s reason=ADX_DI_spread_widening_without_RSI_exhaustion",
+                 engine or "unknown",symbol or "unknown",direction)
+    return veto
 
 def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult]:
     if len(df)<80: return []
@@ -99,7 +106,7 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
         if not sweep_candidates: continue
         first=sweep_candidates[-1]
         extreme=float(df.low.iloc[first:i+1].min() if direction=="LONG" else df.high.iloc[first:i+1].max())
-        if _strong_trend_veto(df,i,direction): continue
+        if _strong_trend_veto(df,i,direction,symbol,"C1"): continue
         plan=build_plan(direction,float(row.close),extreme,float(row.atr14),range_low,range_high)
         if plan:
             sweep_rvol=float(df.rvol.iloc[first]) if np.isfinite(df.rvol.iloc[first]) else None
@@ -139,7 +146,7 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
         if swept_rows.empty: continue
         sweep_time=swept_rows.index[-1]
         extreme=float(window.low.min() if direction=="LONG" else window.high.max())
-        if _strong_trend_veto(df,i,direction): continue
+        if _strong_trend_veto(df,i,direction,symbol,"C2"): continue
         # Equal-level range is the confirmed equal level to the opposite extreme of the prior 50-bar structure.
         structure=df.iloc[start:i]
         range_low=level if direction=="LONG" else float(structure.low.min())
@@ -168,7 +175,7 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
             direction="LONG"; extreme=float(min(brk.low,row.low))
         else:
             continue
-        if _strong_trend_veto(df,i,direction): continue
+        if _strong_trend_veto(df,i,direction,symbol,"C3"): continue
         plan=build_plan(direction,float(row.close),extreme,float(row.atr14),lo,hi)
         breakout_rvol=float(df.rvol.iloc[j]) if np.isfinite(df.rvol.iloc[j]) else None
         prior_rvol=float(df.rvol.iloc[j-1]) if j>0 and np.isfinite(df.rvol.iloc[j-1]) else None
@@ -200,7 +207,7 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
         if not divergent or between.empty: continue
         structure=float(between.low.min() if direction=="SHORT" else between.high.max())
         shifted=(row.close<structure) if direction=="SHORT" else (row.close>structure)
-        if not shifted or _strong_trend_veto(df,i,direction): continue
+        if not shifted or _strong_trend_veto(df,i,direction,symbol,"C4"): continue
         after=df.iloc[max(0,b-3):i+1]
         if direction=="SHORT":
             range_low=float(after.low.min()); range_high=structure
@@ -215,7 +222,11 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
             if vwap_confirm: components["vwap_or_ema9_confirmation"]=settings.supporting_evidence_points
             out.append(_result("C4",symbol,direction,row,"confirmed RSI divergence plus mandatory structure shift",plan,score_components=components,
             price_pivots=[a,b],rsi_pivots=[ra,rb],rsi_first=rsi_a,rsi_second=rsi_b,structure=structure))
-    return [result for result in out if result.score>=settings.alert_score_threshold]
+    accepted=[result for result in out if result.score>=settings.alert_score_threshold]
+    if out and not accepted:
+        log.info("Bot C setups below configured score threshold symbol=%s threshold=%.2f scores=%s",
+                 symbol,settings.alert_score_threshold,[x.score for x in out])
+    return accepted
 
 
 def evaluate_symbol(symbol: str, raw: pd.DataFrame) -> list[EngineResult]:
