@@ -55,8 +55,8 @@ async def build(limit: int, minimum: float):
             try:
                 volume=float(item.get("v",0)); last=float(item.get("ls",0))
                 # API documents v as 24h volume but does not guarantee quote-denominated units.
-            # Convert using last price as an estimated USDT notional turnover proxy.
-            estimated_notional_usdt=volume*last
+                # Convert using last price as an estimated USDT notional turnover proxy.
+                estimated_notional_usdt=volume*last
             except (TypeError,ValueError):
                 continue
             if volume>0 and last>0 and estimated_notional_usdt>=minimum:
