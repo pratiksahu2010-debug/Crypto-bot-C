@@ -30,19 +30,19 @@ Official reference: https://docs.coindcx.com/
 Install dependencies, then run once:
 
 ```bash
-python scripts/freeze_universe.py --limit 100 --min-volume-notional-usdt 1000000 --output universe.txt
+python scripts/freeze_universe.py --limit 100 --min-volume-field 1000000 --output universe.txt
 ```
 
 The development branch workflow runs the freezer when its script/workflow is changed and commits the generated `universe.txt` plus `universe_liquidity.csv` to that branch. Live WebSocket smoke testing is a separate manual workflow and does not prevent universe generation. The manual **Actions → Freeze CoinDCX USDT perpetual universe → Run workflow** entry remains available for an explicitly requested refresh. There is no scheduled daily refresh.
 
 The freezer:
 1. Reads the active USDT futures list.
-2. Reads the CoinDCX current-price map (direct or wrapped response shape) and ranks by `v × ls` as an estimated 24-hour USDT notional-turnover proxy. CoinDCX documents `v` as 24-hour volume but does not promise its unit is quote USDT, so this is an estimate rather than an exact traded-notional calculation.
+2. Reads the CoinDCX current-price map (direct or wrapped response shape) and ranks directly by CoinDCX's reported 24-hour volume field `v`. The public ticker schema labels `v` as 24-hour volume but does not specify its unit; the bot therefore does not multiply it by last price or claim it is USDT quote turnover.
 3. Verifies each candidate's instrument status, perpetual kind and USDT margin currency.
 4. Sorts by the proxy, applies the configured floor and writes `universe.txt` plus `universe_liquidity.csv`.
 5. Never pads the list. If fewer than 100 pass, the universe remains smaller.
 
-The volume-times-last-price figure is an estimate, not an exact sum of traded quote notional. Review the CSV and commit the frozen `universe.txt` before enabling scanning. The runtime validates the file but does not auto-refresh it. Alternatively set `UNIVERSE_SYMBOLS` to the fixed comma-separated list.
+The reported volume field is a relative exchange-provided liquidity ranking metric; its units are not asserted to be USDT. Review the CSV and commit the frozen `universe.txt` before enabling scanning. The runtime validates the file but does not auto-refresh it. Alternatively set `UNIVERSE_SYMBOLS` to the fixed comma-separated list.
 
 ## Local setup
 
