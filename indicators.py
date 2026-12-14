@@ -10,10 +10,13 @@ def validate_frame(df: pd.DataFrame) -> pd.DataFrame:
     missing = REQUIRED - set(df.columns)
     if missing:
         raise ValueError(f"missing candle columns: {sorted(missing)}")
-    duplicate_count=int(df.open_time.duplicated(keep="last").sum())
+    out=df.copy()
+    out["open_time"]=pd.to_datetime(out["open_time"],utc=True,errors="coerce")
+    out=out.dropna(subset=["open_time"])
+    duplicate_count=int(out.open_time.duplicated(keep="last").sum())
     if duplicate_count:
         log.warning("Dropped %s duplicate candle timestamps",duplicate_count)
-    out = df.copy().sort_values("open_time").drop_duplicates("open_time", keep="last")
+    out=out.sort_values("open_time").drop_duplicates("open_time",keep="last")
     for c in ("open", "high", "low", "close", "volume"):
         out[c] = pd.to_numeric(out[c], errors="coerce")
     out = out.dropna(subset=list(REQUIRED))
