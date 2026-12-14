@@ -145,7 +145,7 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
         level=(pa+pb)/2
         reclaim=(row.close>level) if direction=="LONG" else (row.close<level)
         if not reclaim: continue
-        c2_sweep_start=max(c2_sweep_start:=0,i-settings.c2_reclaim_bars+1)
+        c2_sweep_start=max(0,i-settings.c2_reclaim_bars+1)
         window=df.iloc[max(c2_sweep_start,b):i+1]
         if window.empty: continue
         overshoot=float(level-window.low.min() if direction=="LONG" else window.high.max()-level)
