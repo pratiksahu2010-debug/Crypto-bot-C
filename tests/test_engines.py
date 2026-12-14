@@ -43,6 +43,7 @@ def synthetic_c4(direction="SHORT", structure_shift=True):
         data["rsi_pivot_high"][73]=data["rsi_pivot_high"][83]=True
         data["rsi_pivot_high_value"][73]=70.0; data["rsi_pivot_high_value"][83]=65.0
         data["open"][99]=98.0; data["high"][99]=99.0; data["low"][99]=96.0
+        data["close"][98]=102.0
         data["close"][99]=97.0 if structure_shift else 99.0
     else:
         data["low"][70]=99.0; data["low"][80]=98.7
