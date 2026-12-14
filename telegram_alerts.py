@@ -27,7 +27,8 @@ class Telegram:
               f"R:R to T1: {payload.get('reward_risk_t1','see signal plan')}\n"
               f"Reason: {payload['reason']}\n")
         if payload.get("taker_delta_flip"):
-            text+="5m taker delta: flipped against the sweep direction\\n"
+            delta_direction="bullish" if payload.get("direction")=="LONG" else "bearish"
+            text+=f"5m tick-rule volume delta: flipped {delta_direction}\\n"
         if payload.get("hourly_level") is not None:
             text+=f"Nearby {payload.get('hourly_level_type','1h')} level: {payload['hourly_level']} (distance {payload.get('hourly_level_distance_atr',0):.2f} ATR)\\n"
         if payload.get("market_warning"):
