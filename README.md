@@ -33,7 +33,7 @@ Install dependencies, then run once:
 python scripts/freeze_universe.py --limit 100 --min-volume-field 1000000 --output universe.txt
 ```
 
-The development branch workflow runs the freezer when its script/workflow is changed and commits the generated `universe.txt` plus `universe_liquidity.csv` to that branch. Live WebSocket smoke testing is a separate manual workflow and does not prevent universe generation. The manual **Actions → Freeze CoinDCX USDT perpetual universe → Run workflow** entry remains available for an explicitly requested refresh. There is no scheduled daily refresh.
+The initial 100-symbol list and its liquidity audit CSV are committed in this branch. The freezer workflow is manual-only: **Actions → Freeze CoinDCX USDT perpetual universe → Run workflow** produces a reviewable artifact but never changes the committed list. There is no scheduled or push-triggered refresh. Live WebSocket smoke testing is a separate workflow.
 
 The freezer:
 1. Reads the active USDT futures list.
@@ -42,7 +42,7 @@ The freezer:
 4. Sorts by the reported volume field, applies the configured floor and writes `universe.txt` plus `universe_liquidity.csv`.
 5. Never pads the list. If fewer than 100 pass, the universe remains smaller.
 
-The reported volume field is a relative exchange-provided liquidity ranking metric; its units are not asserted to be USDT. Review the CSV and commit the frozen `universe.txt` before enabling scanning. The runtime validates the file but does not auto-refresh it. Alternatively set `UNIVERSE_SYMBOLS` to the fixed comma-separated list.
+The reported volume field is a relative exchange-provided liquidity ranking metric; its units are not asserted to be USDT. Review the committed CSV and list before enabling scanning. The runtime validates the file but does not auto-refresh it. Alternatively set `UNIVERSE_SYMBOLS` to the fixed comma-separated list.
 
 ## Local setup
 
