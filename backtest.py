@@ -118,7 +118,7 @@ def run_backtest(symbol: str, candles: pd.DataFrame, config: BacktestConfig | No
                 continue
             trades.append({"engine":signal.engine,"symbol":symbol,"direction":signal.direction,
                            "signal_time":signal.candle_time.isoformat(),"entry_time":candles.open_time.iloc[i+1].isoformat(),
-                           "exit_time":pd.Timestamp(exit_time).isoformat(),"duration_candles":duration_candles,
+                           "exit_candle_open_time":pd.Timestamp(exit_time).isoformat(),"duration_candles":duration_candles,
                            "entry":entry,"exit":exit_price,"outcome":outcome,"net_return":net,
                            "mfe_r":mfe,"mae_r":mae,"t1_hit":t1_done})
     if not trades:
