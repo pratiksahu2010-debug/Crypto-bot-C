@@ -109,7 +109,7 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
             if _vwap_ema_confirmation(row,direction):
                 components["vwap_or_ema9_confirmation"]=settings.supporting_evidence_points
             out.append(_result("C1",symbol,direction,row,f"{name} sweep and reclaim within {settings.c1_reclaim_bars} completed candles",plan,score_components=components,
-                level=level,sweep_bar=first,reclaim_bars=i-first+1,wick_ratio=float((min(df.open.iloc[first],df.close.iloc[first])-df.low.iloc[first] if direction=="LONG" else df.high.iloc[first]-max(df.open.iloc[first],df.close.iloc[first])))/max(float(df.high.iloc[first]-df.low.iloc[first]),1e-12),rvol=float(row.rvol) if np.isfinite(row.rvol) else None))
+                level=level,sweep_bar=first,reclaim_bars=i-first+1,wick_ratio=float((min(df.open.iloc[first],df.close.iloc[first])-df.low.iloc[first] if direction=="LONG" else df.high.iloc[first]-max(df.open.iloc[first],df.close.iloc[first])))/max(float(df.high.iloc[first]-df.low.iloc[first]),1e-12),rvol=sweep_rvol,reclaim_rvol=float(row.rvol) if np.isfinite(row.rvol) else None))
     # C2: confirmed equal pivots; sweep may occur on any of the last three completed bars.
     start=max(0,i-settings.c2_lookback_bars)
     for col,direction in (("pivot_low","LONG"),("pivot_high","SHORT")):
