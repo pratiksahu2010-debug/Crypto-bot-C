@@ -81,6 +81,14 @@ python scripts/walk_forward.py --csv BTCUSDT_5m.csv --symbol B-BTC_USDT --train-
 
 This retains the training candles as indicator warmup, classifies trades by signal timestamp, and reports train and out-of-sample metrics overall, by engine and by direction. It is a validation report, not an optimizer. The live `/report` endpoint shows the per-engine 100-closed-signal gate; it never auto-tunes or applies settings. Any proposed change still needs out-of-sample evidence and explicit approval.
 
+For a multi-symbol portfolio-style report, place one completed 5m OHLCV CSV per CoinDCX pair in a directory (filename must be the pair, e.g. `B-BTC_USDT.csv`) and run:
+
+```bash
+python scripts/portfolio_walk_forward.py --input-dir ./historical_5m --train-fraction 0.70 --output bot_c_portfolio_walk_forward.json
+```
+
+The report includes train/out-of-sample results overall, by engine, symbol and direction, plus each symbol's split. Its portfolio drawdown is an unweighted trade-event proxy: it does not simulate concurrent position sizing, capital limits or account-level exposure.
+
 ## Tests
 
 ```bash
