@@ -70,9 +70,10 @@ def main():
     if split_idx<100 or len(frame)-split_idx<100:
         raise SystemExit("Need at least 100 candles in both chronological train and test sections")
     split_time=frame.open_time.iloc[split_idx]
-    trades=run_backtest(args.symbol,frame,BacktestConfig(
+    backtest_result=run_backtest(args.symbol,frame,BacktestConfig(
         fee_rate=args.fee_rate,slippage_rate=args.slippage_rate
     ))
+    trades=backtest_result["trades"]
     train=[t for t in trades if pd.Timestamp(t["signal_time"])<split_time]
     test=[t for t in trades if pd.Timestamp(t["signal_time"])>=split_time]
     report={
