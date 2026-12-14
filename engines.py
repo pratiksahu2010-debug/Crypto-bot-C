@@ -189,7 +189,8 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
             extreme=float(after.low.min())
         plan=build_plan(direction,float(row.close),extreme,float(row.atr14),range_low,range_high)
         if plan:
-            vwap_confirm=(row.close<row.vwap_utc or row.close<row.ema9) if direction=="SHORT" else (row.close>row.vwap_utc or row.close>row.ema9)
+            vwap_value=row.get("vwap_utc",np.nan); ema9_value=row.get("ema9",np.nan)
+            vwap_confirm=((np.isfinite(vwap_value) and row.close<vwap_value) or (np.isfinite(ema9_value) and row.close<ema9_value)) if direction=="SHORT" else ((np.isfinite(vwap_value) and row.close>vwap_value) or (np.isfinite(ema9_value) and row.close>ema9_value))
             components={"mandatory_divergence_structure_shift":settings.engine_setup_base_score}
             if vwap_confirm: components["vwap_or_ema9_confirmation"]=settings.supporting_evidence_points
             out.append(_result("C4",symbol,direction,row,"confirmed RSI divergence plus mandatory structure shift",plan,score_components=components,
