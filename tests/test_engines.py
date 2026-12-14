@@ -53,6 +53,7 @@ def synthetic_c4(direction="SHORT", structure_shift=True):
         data["pivot_low_price"][73]=99.0; data["pivot_low_price"][83]=98.7
         data["rsi_pivot_low"][73]=data["rsi_pivot_low"][83]=True
         data["rsi_pivot_low_value"][73]=30.0; data["rsi_pivot_low_value"][83]=35.0
+        data["high"][81]=150.0  # post-pivot confirmation candle must not define intervening structure
         data["open"][99]=103.0; data["high"][99]=104.0; data["low"][99]=102.0
         data["close"][99]=103.0 if structure_shift else 100.0
     return pd.DataFrame(data)
