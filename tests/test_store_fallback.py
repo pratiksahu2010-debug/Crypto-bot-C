@@ -29,3 +29,18 @@ async def test_memory_retry_delay_is_scheduled_without_polling():
     assert await store.pending_alerts(10)==[]
     delay=await store.next_retry_delay()
     assert delay is not None and 8.0<=delay<=10.0
+
+@pytest.mark.asyncio
+async def test_outcome_recovery_skips_neon_when_symbol_has_no_open_signals(monkeypatch):
+    import pandas as pd
+    store=Store("postgresql://not-used")
+    called=False
+    async def ensure():
+        nonlocal called
+        called=True
+        return False
+    monkeypatch.setattr(store,"ensure_connected",ensure)
+    frame=pd.DataFrame({"open_time":[datetime(2025,1,1,tzinfo=timezone.utc)],
+                        "high":[101.0],"low":[99.0],"close":[100.0]})
+    await store.recover_history("B-TEST_USDT",frame)
+    assert not called
