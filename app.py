@@ -237,7 +237,10 @@ async def health():
     degraded=settings.scan_enabled and (not feed_connected or len(stale)>=threshold or not database_connected)
     return {"service":"bot-c-coindcx","status":"degraded" if degraded else "ok","scan_enabled":settings.scan_enabled,
             "scanner_started":runtime["started"],"universe_size":len(runtime["symbols"]),
-            "symbols_with_history":len(runtime["frames"]),"database_connected":database_connected,
+            "symbols_with_history":sum(1 for s in runtime["symbols"] if s in runtime["frames"]),
+            "feed_symbols":len(runtime["feed_symbols"]),
+            "btc_context_history_available":settings.btc_context_symbol in runtime["frames"],
+            "database_connected":database_connected,
             "feed_connected":feed_connected,
             "feed_last_connected_utc":runtime["feed"].last_connected_at.isoformat() if runtime["feed"] and runtime["feed"].last_connected_at else None,
             "last_candle_utc":{k:v.isoformat() for k,v in runtime["last_candle"].items()},
@@ -246,12 +249,15 @@ async def health():
 @app.get("/stats")
 async def stats():
     if runtime["store"] is None: raise HTTPException(status_code=503,detail="Database unavailable")
-    return await runtime["store"].stats()
+    data=await runtime["store"].stats()
+    if data.get("database")=="unavailable": raise HTTPException(status_code=503,detail="Database unavailable")
+    return data
 
 @app.get("/report")
 async def report():
     if runtime["store"] is None: raise HTTPException(status_code=503,detail="Database unavailable")
     data=await runtime["store"].stats()
+    if data.get("database")=="unavailable": raise HTTPException(status_code=503,detail="Database unavailable")
     closed_by_engine={x["engine"]:int(x["closed"] or 0) for x in data["by_engine"]}
     eligible=[engine for engine,count in closed_by_engine.items()
               if count>=settings.min_closed_signals_for_optimization]
@@ -269,7 +275,10 @@ async def feedback(sid:str=Query(min_length=8,max_length=64),v:str=Query(),sig:s
     except Exception: valid=False
     if not valid: raise HTTPException(status_code=403,detail="Invalid feedback signature")
     if runtime["store"] is None: raise HTTPException(status_code=503,detail="Feedback storage unavailable")
-    row=await runtime["store"].save_feedback(sid,v)
+    try:
+        row=await runtime["store"].save_feedback(sid,v)
+    except Exception:
+        raise HTTPException(status_code=503,detail="Feedback storage unavailable")
     if not row: raise HTTPException(status_code=404,detail="Signal not found")
     return HTMLResponse("<html><head><meta name='viewport' content='width=device-width'></head>"
       "<body style='font-family:system-ui;text-align:center;padding:48px'>"
