@@ -61,7 +61,9 @@ class CoinDCXFeed:
         if frame.empty: return frame
         # Normalize official API field names and remove the still-forming candle.
         frame=frame.rename(columns={"time":"open_time","open_time":"open_time"})
-        frame["open_time"]=pd.to_datetime(frame["open_time"],unit="ms",utc=True,errors="coerce")
+        raw_time=pd.to_numeric(frame["open_time"],errors="coerce")
+        unit="ms" if raw_time.dropna().median()>10**12 else "s"
+        frame["open_time"]=pd.to_datetime(raw_time,unit=unit,utc=True,errors="coerce")
         frame=frame.dropna(subset=["open_time"])
         now=pd.Timestamp.now(tz="UTC")
         frame=frame[frame.open_time+pd.Timedelta(minutes=5)<=now]
