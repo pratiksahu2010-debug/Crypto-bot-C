@@ -250,5 +250,5 @@ def evaluate_symbol(symbol: str, raw: pd.DataFrame) -> list[EngineResult]:
     """Prepare causal indicators once, then evaluate the latest completed candle."""
     if len(raw)<80: return []
     df=add_indicators(raw)
-    df["rvol"]=same_time_slot_rvol(df)
+    df["rvol"]=same_time_slot_rvol(df,settings.rvol_lookback_days)
     return evaluate_prepared_symbol(symbol,df)
