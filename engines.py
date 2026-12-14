@@ -2,9 +2,10 @@ import numpy as np
 import pandas as pd
 from indicators import add_indicators, same_time_slot_rvol
 from models import EngineResult
+from config import settings
 from trade_manager import build_plan
 
-def _result(engine, symbol, direction, row, reason, plan, **diag):
+def _result(engine, symbol, direction, row, reason, plan, score_components=None, **diag):
     def safe(value):
         try:
             return float(value) if np.isfinite(value) else None
@@ -14,8 +15,12 @@ def _result(engine, symbol, direction, row, reason, plan, **diag):
                  "ema50":safe(row.get("ema50")),"adx14":safe(row.adx14),"plus_di":safe(row.plus_di),
                  "minus_di":safe(row.minus_di),"rsi14":safe(row.rsi14),
                  "vwap_utc":safe(row.get("vwap_utc")),"rvol":safe(row.get("rvol"))}
+    components=score_components or {"mandatory_engine_setup":settings.engine_setup_base_score}
+    score=min(10.0,sum(float(v) for v in components.values()))
+    diagnostics.update({"score_components":components,"score_threshold":settings.alert_score_threshold,
+                        "vetoes":[],"rejection_reasons":[]})
     diagnostics.update(diag)
-    return EngineResult(engine, symbol, direction, row.open_time, reason, 7.0, plan, diagnostics)
+    return EngineResult(engine, symbol, direction, row.open_time, reason, score, plan, diagnostics)
 
 def _levels(df: pd.DataFrame, idx: int) -> dict[str, tuple[float, float, float]]:
     prior = df.iloc[:idx].copy()
@@ -46,7 +51,7 @@ def _pivot_indices(frame, col):
 
 def _strong_trend_veto(df, i, direction):
     row=df.iloc[i]
-    if not np.isfinite(row.adx14) or row.adx14<=30 or i<2: return False
+    if not np.isfinite(row.adx14) or row.adx14<=settings.strong_trend_adx or i<2: return False
     spread_now=abs(float(row.plus_di)-float(row.minus_di))
     prev=df.iloc[i-1]
     spread_prev=abs(float(prev.plus_di)-float(prev.minus_di)) if np.isfinite(prev.plus_di) and np.isfinite(prev.minus_di) else 0
@@ -65,7 +70,7 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
     out=[]
     # C1: any sweep in the last three completed candles, followed by a completed reclaim now.
     levels=_levels(df,i)
-    sweep_start=max(0,i-2)
+    sweep_start=max(0,i-settings.c1_reclaim_bars+1)
     for name,(level,range_low,range_high) in levels.items():
         direction = "SHORT" if name.endswith("H") else "LONG"
         reclaim=(row.close>level) if direction=="LONG" else (row.close<level)
@@ -77,17 +82,20 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
             if not swept: continue
             candle_range=max(float(bar.high-bar.low),1e-12)
             wick=(min(bar.open,bar.close)-bar.low) if direction=="LONG" else (bar.high-max(bar.open,bar.close))
-            if float(wick)/candle_range>=0.50: sweep_candidates.append(j)
+            if float(wick)/candle_range>=settings.c1_min_wick_ratio: sweep_candidates.append(j)
         if not sweep_candidates: continue
         first=sweep_candidates[-1]
         extreme=float(df.low.iloc[first:i+1].min() if direction=="LONG" else df.high.iloc[first:i+1].max())
         if _strong_trend_veto(df,i,direction): continue
         plan=build_plan(direction,float(row.close),extreme,float(row.atr14),range_low,range_high)
         if plan:
-            out.append(_result("C1",symbol,direction,row,f"{name} sweep and reclaim within three completed candles",plan,
+            components={"mandatory_sweep_reclaim":settings.engine_setup_base_score}
+            if np.isfinite(row.rvol) and row.rvol>=settings.rvol_support_threshold:
+                components["same_time_slot_rvol"]=settings.supporting_evidence_points
+            out.append(_result("C1",symbol,direction,row,f"{name} sweep and reclaim within {settings.c1_reclaim_bars} completed candles",plan,score_components=components,
                 level=level,sweep_bar=first,reclaim_bars=i-first+1,wick_ratio=float((min(df.open.iloc[first],df.close.iloc[first])-df.low.iloc[first] if direction=="LONG" else df.high.iloc[first]-max(df.open.iloc[first],df.close.iloc[first])))/max(float(df.high.iloc[first]-df.low.iloc[first]),1e-12),rvol=float(row.rvol) if np.isfinite(row.rvol) else None))
     # C2: confirmed equal pivots; sweep may occur on any of the last three completed bars.
-    start=max(0,i-50)
+    start=max(0,i-settings.c2_lookback_bars)
     for col,direction in (("pivot_low","LONG"),("pivot_high","SHORT")):
         piv=[p for p in _pivot_indices(df.iloc[:i+1],col) if p>=start]
         if len(piv)<2: continue
@@ -98,7 +106,7 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
             for left_pos in range(right_pos-1,-1,-1):
                 a_candidate=piv[left_pos]
                 pa_candidate=float(df.pivot_low_price.iloc[a_candidate] if direction=="LONG" else df.pivot_high_price.iloc[a_candidate])
-                if abs(pa_candidate-pb_candidate)<=0.15*row.atr14:
+                if abs(pa_candidate-pb_candidate)<=settings.c2_equal_pivot_atr*row.atr14:
                     pairs=[(a_candidate,b_candidate,pa_candidate,pb_candidate)]
                     break
             if pairs: break
@@ -107,9 +115,10 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
         level=(pa+pb)/2
         reclaim=(row.close>level) if direction=="LONG" else (row.close<level)
         if not reclaim: continue
-        window=df.iloc[sweep_start:i+1]
+        c2_sweep_start=max(0,i-settings.c2_reclaim_bars+1)
+        window=df.iloc[c2_sweep_start:i+1]
         overshoot=float(level-window.low.min() if direction=="LONG" else window.high.max()-level)
-        if not 0.05*row.atr14<=overshoot<=1.0*row.atr14: continue
+        if not settings.c2_sweep_min_atr*row.atr14<=overshoot<=settings.c2_sweep_max_atr*row.atr14: continue
         swept_rows=window[window.low<level] if direction=="LONG" else window[window.high>level]
         if swept_rows.empty: continue
         sweep_time=swept_rows.index[-1]
@@ -121,14 +130,17 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
         range_high=float(structure.high.max()) if direction=="LONG" else level
         plan=build_plan(direction,float(row.close),extreme,float(row.atr14),range_low,range_high)
         if plan:
-            out.append(_result("C2",symbol,direction,row,"equal-pivot sweep and reclaim within three completed candles",plan,
+            components={"mandatory_equal_level_sweep_reclaim":settings.engine_setup_base_score}
+            if np.isfinite(row.rvol) and row.rvol>=settings.rvol_support_threshold:
+                components["same_time_slot_rvol"]=settings.supporting_evidence_points
+            out.append(_result("C2",symbol,direction,row,f"equal-pivot sweep and reclaim within {settings.c2_reclaim_bars} completed candles",plan,score_components=components,
                 level=level,pivots=[a,b],sweep_bar=int(sweep_time),overshoot_atr=overshoot/row.atr14))
     # C3: prior 20-bar range no wider than 3 ATR; breakout close then re-entry within two bars.
-    prior=df.iloc[max(0,i-22):i]
-    if len(prior)>=20:
-        hi,lo=float(prior.high.iloc[-20:].max()),float(prior.low.iloc[-20:].min())
-        if hi-lo<=3*row.atr14:
-            for j in range(max(1,i-2),i):
+    prior=df.iloc[max(0,i-settings.c3_range_lookback-2):i]
+    if len(prior)>=settings.c3_range_lookback:
+        hi,lo=float(prior.high.iloc[-settings.c3_range_lookback:].max()),float(prior.low.iloc[-settings.c3_range_lookback:].min())
+        if hi-lo<=settings.c3_max_range_atr*row.atr14:
+            for j in range(max(1,i-settings.c3_reentry_bars),i):
                 brk=df.iloc[j]
                 if brk.close>hi and row.close<hi:
                     direction="SHORT"; extreme=float(max(brk.high,row.high))
@@ -139,8 +151,11 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
                 plan=build_plan(direction,float(row.close),extreme,float(row.atr14),lo,hi)
                 breakout_rvol=float(df.rvol.iloc[j]) if np.isfinite(df.rvol.iloc[j]) else None
                 prior_rvol=float(df.rvol.iloc[j-1]) if j>0 and np.isfinite(df.rvol.iloc[j-1]) else None
-                weak_volume=(breakout_rvol is not None and breakout_rvol<1.3) or (breakout_rvol is not None and prior_rvol is not None and breakout_rvol<prior_rvol)
-                if plan: out.append(_result("C3",symbol,direction,row,"false breakout re-entry within two completed candles",plan,
+                weak_volume=(breakout_rvol is not None and breakout_rvol<settings.rvol_support_threshold) or (breakout_rvol is not None and prior_rvol is not None and breakout_rvol<prior_rvol)
+                if plan:
+                    components={"mandatory_false_breakout_reentry":settings.engine_setup_base_score}
+                    if weak_volume: components["weak_breakout_volume"]=settings.supporting_evidence_points
+                    out.append(_result("C3",symbol,direction,row,f"false breakout re-entry within {settings.c3_reentry_bars} completed candles",plan,score_components=components,
                     range_high=hi,range_low=lo,breakout_bar=j,breakout_rvol=breakout_rvol,weak_breakout_volume=weak_volume))
                 break
     # C4: confirmed price/RSI divergence and a close through intervening structure.
@@ -159,13 +174,12 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
         rsi_a,rsi_b=float(df[rsi_value_col].iloc[ra]),float(df[rsi_value_col].iloc[rb])
         price_col="pivot_high_price" if direction=="SHORT" else "pivot_low_price"
         price_a,price_b=float(df[price_col].iloc[a]),float(df[price_col].iloc[b])
-        divergent=(price_b>price_a and rsi_b<=rsi_a-3 and rsi_a>60) if direction=="SHORT" else (price_b<price_a and rsi_b>=rsi_a+3 and rsi_a<40)
+        divergent=(price_b>price_a and rsi_b<=rsi_a-settings.c4_min_rsi_divergence and rsi_a>settings.c4_bearish_rsi_first_min) if direction=="SHORT" else (price_b<price_a and rsi_b>=rsi_a+settings.c4_min_rsi_divergence and rsi_a<settings.c4_bullish_rsi_first_max)
         between=df.iloc[a+1:b]
         if not divergent or between.empty: continue
         structure=float(between.low.min() if direction=="SHORT" else between.high.max())
         shifted=(row.close<structure) if direction=="SHORT" else (row.close>structure)
         if not shifted or _strong_trend_veto(df,i,direction): continue
-        after=df.iloc[b:i+1]
         after=df.iloc[max(0,b-3):i+1]
         if direction=="SHORT":
             range_low=float(after.low.min()); range_high=structure
@@ -174,9 +188,13 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
             range_low=structure; range_high=float(after.high.max())
             extreme=float(after.low.min())
         plan=build_plan(direction,float(row.close),extreme,float(row.atr14),range_low,range_high)
-        if plan: out.append(_result("C4",symbol,direction,row,"confirmed RSI divergence plus mandatory structure shift",plan,
+        if plan:
+            vwap_confirm=(row.close<row.vwap_utc or row.close<row.ema9) if direction=="SHORT" else (row.close>row.vwap_utc or row.close>row.ema9)
+            components={"mandatory_divergence_structure_shift":settings.engine_setup_base_score}
+            if vwap_confirm: components["vwap_or_ema9_confirmation"]=settings.supporting_evidence_points
+            out.append(_result("C4",symbol,direction,row,"confirmed RSI divergence plus mandatory structure shift",plan,score_components=components,
             price_pivots=[a,b],rsi_pivots=[ra,rb],rsi_first=rsi_a,rsi_second=rsi_b,structure=structure))
-    return out
+    return [result for result in out if result.score>=settings.alert_score_threshold]
 
 
 def evaluate_symbol(symbol: str, raw: pd.DataFrame) -> list[EngineResult]:
