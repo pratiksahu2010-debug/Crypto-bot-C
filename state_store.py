@@ -208,7 +208,7 @@ class Store:
             candle={"open_time":open_time,"high":float(row.high),"low":float(row.low),"close":float(row.close)}
             await self.process_candle(symbol,candle)
             async with self.pool.acquire() as c:
-                first=await c.fetchval("SELECT MIN(candle_time) FROM signals WHERE symbol=$1 AND status='OPEN'",symbol)
+                first=await c.fetchval("SELECT MIN(COALESCE(last_processed_candle,candle_time)) FROM signals WHERE symbol=$1 AND status='OPEN'",symbol)
             if first is None: break
     async def stats(self):
         if not await self.ensure_connected():
