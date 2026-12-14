@@ -9,7 +9,7 @@ Standalone signal-only implementation of the Bot C C1–C4 strategy specificatio
 - Primary timeframe: completed 5-minute candles only.
 - UTC timestamps; no fabricated candles or live-bar look-ahead.
 - Four independent engines: C1 key-level sweep/reclaim, C2 equal-high/low sweep, C3 false breakout/breakdown, C4 RSI divergence plus mandatory structure shift.
-- Neon PostgreSQL persistence, Telegram send-only alert delivery, signed feedback, signal outcome tracking, backtesting and Render deployment.
+- Neon PostgreSQL persistence, Telegram send-only alert delivery, signed feedback, signal outcome tracking, backtesting and Render deployment. The alert worker is event-driven: it loads pending alerts at startup, wakes on new signals, and sleeps until the next retry instead of polling Neon every few seconds.
 - No order placement, no Bot A/B engine, no cross-engine suppression.
 
 ## CoinDCX integration
