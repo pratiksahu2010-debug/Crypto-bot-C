@@ -1,4 +1,6 @@
-"""One-time universe freezer; not invoked by the running service."""
+"""One-time universe freezer; not invoked by the running service.
+The branch workflow commits the frozen list only on an explicit source/workflow change.
+"""
 import argparse, asyncio, csv
 from pathlib import Path
 import httpx
