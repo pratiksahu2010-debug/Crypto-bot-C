@@ -106,6 +106,7 @@ async def health():
             "symbols_with_history":len(runtime["frames"]),
             "feed_connected":bool(runtime["feed"] and runtime["feed"].sio.connected),
             "last_candle_utc":{k:v.isoformat() for k,v in runtime["last_candle"].items()},
+            "stale_symbols":[k for k,v in runtime["last_candle"].items() if time.time()-v.timestamp()>settings.max_candle_age_seconds],
             "feed_error":runtime["feed_error"]}
 @app.get("/stats")
 async def stats():
