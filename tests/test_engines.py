@@ -62,7 +62,7 @@ def test_c4_requires_structure_shift(monkeypatch):
     import engines
     import numpy as np
     monkeypatch.setattr(engines,"add_indicators",lambda frame:frame.copy())
-    monkeypatch.setattr(engines,"same_time_slot_rvol",lambda frame:pd.Series(np.nan,index=frame.index))
+    monkeypatch.setattr(engines,"same_time_slot_rvol",lambda frame,*args:pd.Series(np.nan,index=frame.index))
     results=engines.evaluate_symbol("B-TEST_USDT",synthetic_c4("SHORT",False))
     assert not any(r.engine=="C4" for r in results)
 
@@ -70,7 +70,7 @@ def test_c4_confirmed_divergence_and_structure_shift_both_directions(monkeypatch
     import engines
     import numpy as np
     monkeypatch.setattr(engines,"add_indicators",lambda frame:frame.copy())
-    monkeypatch.setattr(engines,"same_time_slot_rvol",lambda frame:pd.Series(np.nan,index=frame.index))
+    monkeypatch.setattr(engines,"same_time_slot_rvol",lambda frame,*args:pd.Series(np.nan,index=frame.index))
     short=engines.evaluate_symbol("B-TEST_USDT",synthetic_c4("SHORT",True))
     long=engines.evaluate_symbol("B-TEST_USDT",synthetic_c4("LONG",True))
     assert any(r.engine=="C4" and r.direction=="SHORT" for r in short)
@@ -96,7 +96,7 @@ def test_score_components_are_explainable_and_threshold_is_applied(monkeypatch):
     import numpy as np
     from config import settings
     monkeypatch.setattr(engines,"add_indicators",lambda frame:frame.copy())
-    monkeypatch.setattr(engines,"same_time_slot_rvol",lambda frame:pd.Series(np.nan,index=frame.index))
+    monkeypatch.setattr(engines,"same_time_slot_rvol",lambda frame,*args:pd.Series(np.nan,index=frame.index))
     monkeypatch.setattr(settings,"alert_score_threshold",9.0)
     assert not any(r.engine=="C4" for r in engines.evaluate_symbol("B-TEST_USDT",synthetic_c4("SHORT",True)))
     monkeypatch.setattr(settings,"alert_score_threshold",8.0)
@@ -127,7 +127,7 @@ def patch_prepared(monkeypatch):
     import engines
     import numpy as np
     monkeypatch.setattr(engines,"add_indicators",lambda frame:frame.copy())
-    monkeypatch.setattr(engines,"same_time_slot_rvol",lambda frame:pd.Series(np.nan,index=frame.index))
+    monkeypatch.setattr(engines,"same_time_slot_rvol",lambda frame,*args:pd.Series(np.nan,index=frame.index))
 
 def test_c1_key_level_sweep_reclaim_long_and_short(monkeypatch):
     patch_prepared(monkeypatch)
