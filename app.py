@@ -17,12 +17,31 @@ logging.basicConfig(level=getattr(logging,settings.log_level.upper(),logging.INF
                     format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log=logging.getLogger("bot-c")
 runtime={"store":None,"telegram":None,"feed":None,"task":None,"queue_task":None,"monitor_task":None,"alert_event":None,
-         "frames":{},"symbols":[],"last_candle":{},"symbol_errors":{},"feed_error":None,"started":False}
+         "frames":{},"symbols":[],"feed_symbols":[],"last_candle":{},"symbol_errors":{},"feed_error":None,"started":False}
+
+def _btc_opposition_context(symbol: str, direction: str, candle_time):
+    if symbol==settings.btc_context_symbol: return None
+    btc=runtime["frames"].get(settings.btc_context_symbol)
+    if btc is None or len(btc)<21: return None
+    times=pd.to_datetime(btc.open_time,utc=True)
+    aligned=btc[times==pd.Timestamp(candle_time)]
+    if aligned.empty: return None
+    last_index=aligned.index[-1]
+    closes=btc.loc[:last_index,"close"].astype(float)
+    ema9=closes.ewm(span=9,adjust=False,min_periods=9).mean().iloc[-1]
+    ema21=closes.ewm(span=21,adjust=False,min_periods=21).mean().iloc[-1]
+    if pd.isna(ema9) or pd.isna(ema21) or ema9==ema21: return None
+    trend="BULLISH" if ema9>ema21 else "BEARISH"
+    opposes=(direction=="LONG" and trend=="BEARISH") or (direction=="SHORT" and trend=="BULLISH")
+    return {"symbol":settings.btc_context_symbol,"trend":trend,"ema9":float(ema9),
+            "ema21":float(ema21),"opposes_signal":bool(opposes)}
+
 
 async def _dispatch_candle(candle):
     symbol=candle["symbol"]
     frame=runtime["frames"].get(symbol)
     row={k:candle[k] for k in ("open_time","open","high","low","close","volume")}
+    row["taker_delta"]=candle.get("taker_delta")
     if frame is None:
         try:
             frame=await runtime["feed"].backfill(symbol,settings.candle_history)
@@ -62,6 +81,9 @@ async def _dispatch_candle(candle):
     gap_reason=recent_gap_reason(frame,80)
     if gap_reason: runtime["symbol_errors"][symbol]=gap_reason
     else: runtime["symbol_errors"].pop(symbol,None)
+    # BTC may be subscribed as a context-only feed when it is outside the frozen scan universe.
+    if symbol not in runtime["symbols"]:
+        return
     try:
         try:
             await runtime["store"].recover_history(symbol,frame)
@@ -72,6 +94,11 @@ async def _dispatch_candle(candle):
         results=evaluate_symbol(symbol,frame)
         for result in results:
             if result.direction is None or result.plan is None: continue
+            btc_context=_btc_opposition_context(symbol,result.direction,result.candle_time)
+            if btc_context is not None:
+                result.diagnostics["btc_context"]=btc_context
+                if btc_context["opposes_signal"]:
+                    result.diagnostics["market_warning"]="BTC 5m EMA9/EMA21 trend opposes signal"
             key=f"{result.engine}|{symbol}|{result.direction}|{result.candle_time.isoformat()}"
             sid=hashlib.sha256(key.encode()).hexdigest()[:32]
             saved=await runtime["store"].save_signal_and_queue(sid,result)
@@ -117,7 +144,7 @@ async def _feed_monitor():
                 now=time.time()
                 stale=set(runtime["symbols"])-set(runtime["last_candle"])
                 stale.update(k for k,v in runtime["last_candle"].items()
-                             if now-v.timestamp()>settings.max_candle_age_seconds)
+                             if k in runtime["symbols"] and now-v.timestamp()>settings.max_candle_age_seconds)
                 threshold=max(1,math.ceil(len(runtime["symbols"])*min(1.0,max(0.01,settings.feed_stale_ratio))))
                 degraded=(not feed.sio.connected) or len(stale)>=threshold
                 if degraded and not alerted:
@@ -154,7 +181,9 @@ async def lifespan(app: FastAPI):
         if not settings.public_base_url: raise RuntimeError("PUBLIC_BASE_URL is required for feedback buttons")
         symbols=await validate_universe()
         runtime["symbols"]=symbols
-        feed=CoinDCXFeed(symbols,_dispatch_candle)
+        feed_symbols=list(dict.fromkeys(symbols+[settings.btc_context_symbol]))
+        runtime["feed_symbols"]=feed_symbols
+        feed=CoinDCXFeed(feed_symbols,_dispatch_candle)
         runtime["feed"]=feed
         semaphore=asyncio.Semaphore(5)
         async def load_history(symbol):
@@ -165,7 +194,8 @@ async def lifespan(app: FastAPI):
                         runtime["frames"][symbol]=frame
                         gap_reason=recent_gap_reason(frame,80)
                         if gap_reason: runtime["symbol_errors"][symbol]=gap_reason
-                        await runtime["store"].recover_history(symbol,frame)
+                        if symbol in runtime["symbols"]:
+                            await runtime["store"].recover_history(symbol,frame)
                         runtime["last_candle"][symbol]=pd.Timestamp(frame.open_time.iloc[-1]).to_pydatetime()+pd.Timedelta(minutes=5)
                     else:
                         runtime["symbol_errors"][symbol]=f"insufficient startup history: {len(frame)} candles"
@@ -173,7 +203,7 @@ async def lifespan(app: FastAPI):
                 except Exception as exc:
                     runtime["symbol_errors"][symbol]=f"startup history backfill failed: {exc}"
                     log.error("Symbol %s not evaluated: historical backfill failed: %s",symbol,exc)
-        await asyncio.gather(*(load_history(symbol) for symbol in symbols))
+        await asyncio.gather(*(load_history(symbol) for symbol in feed_symbols))
         runtime["queue_task"]=asyncio.create_task(_queue_worker())
         runtime["task"]=asyncio.create_task(feed.run())
         runtime["monitor_task"]=asyncio.create_task(_feed_monitor())
@@ -200,14 +230,17 @@ async def health():
     now=time.time()
     stale=set(runtime["symbols"])-set(runtime["last_candle"])
     stale.update(k for k,v in runtime["last_candle"].items()
-                 if now-v.timestamp()>settings.max_candle_age_seconds)
+                 if k in runtime["symbols"] and now-v.timestamp()>settings.max_candle_age_seconds)
     feed_connected=bool(runtime["feed"] and runtime["feed"].sio.connected)
     database_connected=bool(runtime["store"] and runtime["store"].pool)
     threshold=max(1,math.ceil(len(runtime["symbols"])*min(1.0,max(0.01,settings.feed_stale_ratio))))
     degraded=settings.scan_enabled and (not feed_connected or len(stale)>=threshold or not database_connected)
     return {"service":"bot-c-coindcx","status":"degraded" if degraded else "ok","scan_enabled":settings.scan_enabled,
             "scanner_started":runtime["started"],"universe_size":len(runtime["symbols"]),
-            "symbols_with_history":len(runtime["frames"]),"database_connected":database_connected,
+            "symbols_with_history":sum(1 for s in runtime["symbols"] if s in runtime["frames"]),
+            "feed_symbols":len(runtime["feed_symbols"]),
+            "btc_context_history_available":settings.btc_context_symbol in runtime["frames"],
+            "database_connected":database_connected,
             "feed_connected":feed_connected,
             "feed_last_connected_utc":runtime["feed"].last_connected_at.isoformat() if runtime["feed"] and runtime["feed"].last_connected_at else None,
             "last_candle_utc":{k:v.isoformat() for k,v in runtime["last_candle"].items()},
@@ -216,17 +249,21 @@ async def health():
 @app.get("/stats")
 async def stats():
     if runtime["store"] is None: raise HTTPException(status_code=503,detail="Database unavailable")
-    return await runtime["store"].stats()
+    data=await runtime["store"].stats()
+    if data.get("database")=="unavailable": raise HTTPException(status_code=503,detail="Database unavailable")
+    return data
 
 @app.get("/report")
 async def report():
     if runtime["store"] is None: raise HTTPException(status_code=503,detail="Database unavailable")
     data=await runtime["store"].stats()
+    if data.get("database")=="unavailable": raise HTTPException(status_code=503,detail="Database unavailable")
     closed_by_engine={x["engine"]:int(x["closed"] or 0) for x in data["by_engine"]}
     eligible=[engine for engine,count in closed_by_engine.items()
               if count>=settings.min_closed_signals_for_optimization]
     return {"report_type":"observed_signal_outcomes","warning":"Live results are descriptive, not a profitability guarantee.",
             "overall":data["overall"],"by_engine":data["by_engine"],
+            "by_symbol":data.get("by_symbol",[]),"by_engine_symbol":data.get("by_engine_symbol",[]),
             "optimization_gate":{"required_closed_signals_per_engine":settings.min_closed_signals_for_optimization,
               "closed_by_engine":closed_by_engine,"eligible_engines":eligible,
               "candidate_tuning_enabled":False,
@@ -238,7 +275,10 @@ async def feedback(sid:str=Query(min_length=8,max_length=64),v:str=Query(),sig:s
     except Exception: valid=False
     if not valid: raise HTTPException(status_code=403,detail="Invalid feedback signature")
     if runtime["store"] is None: raise HTTPException(status_code=503,detail="Feedback storage unavailable")
-    row=await runtime["store"].save_feedback(sid,v)
+    try:
+        row=await runtime["store"].save_feedback(sid,v)
+    except Exception:
+        raise HTTPException(status_code=503,detail="Feedback storage unavailable")
     if not row: raise HTTPException(status_code=404,detail="Signal not found")
     return HTMLResponse("<html><head><meta name='viewport' content='width=device-width'></head>"
       "<body style='font-family:system-ui;text-align:center;padding:48px'>"

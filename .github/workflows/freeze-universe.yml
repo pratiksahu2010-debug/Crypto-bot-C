@@ -8,8 +8,8 @@ on:
         required: true
         type: number
         default: 100
-      min_volume_notional_usdt:
-        description: Minimum 24h volume-times-last-price estimate in USDT
+      min_volume_field:
+        description: Minimum exchange-reported 24h volume field (unit as supplied by CoinDCX)
         required: true
         type: string
         default: "1000000"
@@ -25,13 +25,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install httpx
+      - run: pip install -r requirements.txt
       - name: Generate and validate fixed universe
         env:
-          LIMIT: ${{ inputs.limit }}
-          MIN_NOTIONAL: ${{ inputs.min_volume_notional_usdt }}
+          LIMIT: ${{ inputs.limit || 100 }}
+          MIN_VOLUME_FIELD: ${{ inputs.min_volume_field || '1000000' }}
         run: |
-          python scripts/freeze_universe.py --limit "$LIMIT" --min-volume-notional-usdt "$MIN_NOTIONAL" --output universe.txt --report universe_liquidity.csv
+          python scripts/freeze_universe.py --limit "$LIMIT" --min-volume-field "$MIN_VOLUME_FIELD" --output universe.txt --report universe_liquidity.csv
       - uses: actions/upload-artifact@v4
         with:
           name: frozen-usdt-perpetual-universe

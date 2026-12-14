@@ -51,3 +51,20 @@ def test_live_outcome_stop_fill_accounts_for_adverse_open_gaps():
     assert gap_aware_stop_fill(101.0,103.0,"SHORT")==103.0
     assert gap_aware_stop_fill(99.0,100.0,"LONG")==99.0
     assert gap_aware_stop_fill(101.0,100.0,"SHORT")==101.0
+
+@pytest.mark.asyncio
+async def test_memory_fallback_deduplicates_repeated_signal_id():
+    store=Store("")
+    t=datetime(2025,1,1,tzinfo=timezone.utc)
+    signal=result(t)
+    assert await store.save_signal_and_queue("same-signal",signal) is True
+    assert await store.save_signal_and_queue("same-signal",signal) is False
+    rows=await store.pending_alerts(10)
+    assert len(rows)==1
+    assert rows[0]["signal_id"]=="same-signal"
+
+@pytest.mark.asyncio
+async def test_feedback_reports_storage_outage_instead_of_unknown_signal():
+    store=Store("")
+    with pytest.raises(RuntimeError,match="database unavailable"):
+        await store.save_feedback("unknown-signal","good")

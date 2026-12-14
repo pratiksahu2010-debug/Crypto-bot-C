@@ -31,7 +31,13 @@ async def validate_universe() -> list[str]:
             async with sem:
                 r=await client.get(INSTRUMENT_URL,params={"pair":pair,"margin_currency_short_name":"USDT"})
                 r.raise_for_status()
-                info=r.json().get("instrument",{})
+                payload=r.json()
+                info=payload
+                while isinstance(info,dict):
+                    nested=next((info[key] for key in ("instrument","data")
+                                 if isinstance(info.get(key),dict)),None)
+                    if nested is None: break
+                    info=nested
                 return (info.get("status")=="active" and info.get("kind")=="perpetual"
                         and info.get("margin_currency_short_name")=="USDT"
                         and info.get("exit_only") is False and info.get("pair")==pair)

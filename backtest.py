@@ -111,6 +111,10 @@ def run_backtest(symbol: str, candles: pd.DataFrame, config: BacktestConfig | No
                         net+=_leg_return(entry,exit_price,signal.direction,remaining,cfg)
                         remaining=0; outcome="T2"; exit_time=bar.open_time; duration_candles=j-i; break
                 if j==end-1:
+                    # Do not count a trade as a completed time-stop if the dataset ends
+                    # before its full holding window; this is right-censored data.
+                    if end < i+1+holding_limit:
+                        break
                     exit_price=close
                     net+=_leg_return(entry,exit_price,signal.direction,remaining,cfg)
                     remaining=0; outcome="TIME"; exit_time=bar.open_time; duration_candles=j-i

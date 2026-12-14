@@ -10,6 +10,7 @@ Standalone signal-only implementation of the Bot C C1–C4 strategy specificatio
 - UTC timestamps; no fabricated candles or live-bar look-ahead.
 - Four independent engines: C1 key-level sweep/reclaim, C2 equal-high/low sweep, C3 false breakout/breakdown, C4 RSI divergence plus mandatory structure shift.
 - Neon PostgreSQL persistence, Telegram send-only alert delivery, signed feedback, signal outcome tracking, backtesting and Render deployment. The alert worker is event-driven: it loads pending alerts at startup, wakes on new signals, and sleeps until the next retry instead of polling Neon every few seconds.
+- Optional context: signed 5-minute taker-volume delta from CoinDCX futures trades for the top 25 frozen-universe symbols by default, nearby fully completed 1-hour highs/lows derived from 12 completed 5-minute candles, and a BTC 5-minute EMA9/EMA21 opposition warning. These are supporting evidence/warnings only; missing context never blocks a qualifying engine signal.
 - No order placement, no Bot A/B engine, no cross-engine suppression.
 
 ## CoinDCX integration
@@ -20,7 +21,7 @@ The feed uses CoinDCX's public futures endpoints and Socket.IO futures channels:
 - Historical 5-minute futures candles: `/market_data/candlesticks` with `resolution=5` and `pcode=f`.
 - Live candle channel: `{pair}_5m-futures`, event `candlestick`.
 
-The live adapter waits until each candle's close timestamp before passing it to the engines, validates OHLCV and timeframe, deduplicates completed candle events, and resubscribes after Socket.IO reconnects. Historical candles are sorted, deduplicated and filtered to completed 5-minute bars.
+The live adapter waits until each candle's close timestamp plus a short finalization grace before passing it to the engines, respects the exchange's final-candle flag when supplied, validates OHLCV and timeframe, deduplicates completed candle events, and resubscribes after Socket.IO reconnects. Historical candles are sorted, deduplicated and filtered to completed 5-minute bars. Futures trade events are signed into a per-candle tick-rule volume-delta proxy (price uptick positive, downtick negative, unchanged price carries the last sign; the first trade has no inferred direction). CoinDCX documents the maker flag but does not define it as aggressor-side direction, so the proxy does not infer buyer/seller aggressor from that field. This is an optional 5-minute directional-volume proxy, not exchange-provided or tick-perfect cumulative CVD. Trade subscriptions are bounded by `TAKER_DELTA_SYMBOL_LIMIT` (default 25) to protect the Render free instance; BTC context is included when enabled.
 
 Official reference: https://docs.coindcx.com/
 
@@ -29,19 +30,19 @@ Official reference: https://docs.coindcx.com/
 Install dependencies, then run once:
 
 ```bash
-python scripts/freeze_universe.py --limit 100 --min-volume-notional-usdt 1000000 --output universe.txt
+python scripts/freeze_universe.py --limit 100 --min-volume-field 1000000 --output universe.txt
 ```
 
-You can run the same one-time generator locally or from GitHub Actions: open **Actions → Freeze CoinDCX USDT perpetual universe → Run workflow**. Download the `frozen-usdt-perpetual-universe` artifact and commit its reviewed `universe.txt` into this repository. The workflow is manual only; it does not refresh the list on a schedule.
+The initial 100-symbol list and its liquidity audit CSV are committed in this branch. The freezer workflow is manual-only: **Actions → Freeze CoinDCX USDT perpetual universe → Run workflow** produces a reviewable artifact but never changes the committed list. There is no scheduled or push-triggered refresh. Live WebSocket smoke testing is a separate workflow.
 
 The freezer:
 1. Reads the active USDT futures list.
-2. Uses CoinDCX's 24-hour base-asset volume `v` multiplied by last price `ls` as an estimated notional-turnover proxy.
+2. Reads the CoinDCX current-price map (direct or wrapped response shape) and ranks directly by CoinDCX's reported 24-hour volume field `v`. The public ticker schema labels `v` as 24-hour volume but does not specify its unit; the bot therefore does not multiply it by last price or claim it is USDT quote turnover.
 3. Verifies each candidate's instrument status, perpetual kind and USDT margin currency.
-4. Sorts by the proxy, applies the configured floor and writes `universe.txt` plus `universe_liquidity.csv`.
+4. Sorts by the reported volume field, applies the configured floor and writes `universe.txt` plus `universe_liquidity.csv`.
 5. Never pads the list. If fewer than 100 pass, the universe remains smaller.
 
-The volume-times-last-price figure is an estimate, not an exact sum of traded quote notional. Review the CSV and commit the frozen `universe.txt` before enabling scanning. The runtime validates the file but does not auto-refresh it. Alternatively set `UNIVERSE_SYMBOLS` to the fixed comma-separated list.
+The reported volume field is a relative exchange-provided liquidity ranking metric; its units are not asserted to be USDT. Review the committed CSV and list before enabling scanning. The runtime validates the file but does not auto-refresh it. Alternatively set `UNIVERSE_SYMBOLS` to the fixed comma-separated list.
 
 ## Local setup
 
@@ -56,8 +57,9 @@ Fill in:
 - `DATABASE_URL`: Neon PostgreSQL connection string with SSL enabled.
 - `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
 - `FEEDBACK_SECRET`: at least 32 random characters.
-- `PUBLIC_BASE_URL`: deployed Render URL.
+- `PUBLIC_BASE_URL`: deployed service URL.
 - `UNIVERSE_SYMBOLS` or a committed `universe.txt`.
+- Optional `TRADINGVIEW_EXCHANGE_PREFIX`: leave blank unless you have verified the exact TradingView namespace for the CoinDCX futures pair; the previously used `DELTAIN` prefix is not assumed valid for CoinDCX.
 
 Keep `SCAN_ENABLED=false` while configuring and verifying the service. The schema is applied at startup. To run locally:
 
@@ -79,6 +81,14 @@ python scripts/walk_forward.py --csv BTCUSDT_5m.csv --symbol B-BTC_USDT --train-
 
 This retains the training candles as indicator warmup, classifies trades by signal timestamp, and reports train and out-of-sample metrics overall, by engine and by direction. It is a validation report, not an optimizer. The live `/report` endpoint shows the per-engine 100-closed-signal gate; it never auto-tunes or applies settings. Any proposed change still needs out-of-sample evidence and explicit approval.
 
+For a multi-symbol portfolio-style report, place one completed 5m OHLCV CSV per CoinDCX pair in a directory (filename must be the pair, e.g. `B-BTC_USDT.csv`) and run:
+
+```bash
+python scripts/portfolio_walk_forward.py --input-dir ./historical_5m --train-fraction 0.70 --output bot_c_portfolio_walk_forward.json
+```
+
+The report includes train/out-of-sample results overall, by engine, symbol and direction, plus each symbol's split. Its portfolio drawdown is an unweighted trade-event proxy: it does not simulate concurrent position sizing, capital limits or account-level exposure.
+
 ## Tests
 
 ```bash
@@ -94,7 +104,8 @@ CI runs compilation and tests on pushes and pull requests, then packages the tes
 - Same-time-slot RVOL uses a vectorized rolling baseline of prior observations only.
 - C1–C4 are evaluated independently; a qualifying engine result is not dropped because another engine fired.
 - Score components are explicit in each signal diagnostic. The default mandatory engine-setup score is 7/10; one supporting-evidence vote can add 1 point. These weights are configurable starting values, not empirically optimized weights. The default alert threshold is 7/10.
-- The default session-high/low proxy is the current UTC calendar-day high/low because the source specification does not name session windows. CVD/taker-delta and nearby 1-hour-level confirmations are not fabricated; they remain optional data integrations not yet implemented. BTC-opposition warnings are also not yet implemented.
+- The default session-high/low proxy is the current UTC calendar-day high/low because the source specification does not name session windows. Session highs/lows are captured as they existed immediately before the candidate sweep candle, so the sweep candle cannot move its own reference level.
+- Optional 5-minute taker-delta flips are sourced from actual futures trade events for the bounded subscribed symbols; missing historical or unsubscribed-symbol deltas remain null and never get fabricated. Optional 1-hour levels are built only from full hours containing all twelve completed 5-minute candles; the default proximity threshold is 0.25 ATR and is configurable. BTC opposition is a warning only and is attached only when BTC and the signal candle timestamps align exactly. It never vetoes or suppresses a signal.
 - Recent 80-bar 5m gaps block new engine evaluation. During outcome recovery, open signals spanning a missing-candle interval are marked `DATA_GAP` (unknown), and are excluded from win-rate/expectancy calculations rather than being assigned a fabricated result.
 - Stops are beyond the sweep extreme by 0.1 ATR, with a default maximum stop distance of 1.5 ATR. T1 is the documented reference-range midpoint, 50% is taken there, stop moves to breakeven, T2 is the opposite reference-range edge, and the time stop is eight completed candles.
 - C3 measures its consolidation range from the 20 candles strictly before the breakout candle; the breakout candle itself is excluded from the range.

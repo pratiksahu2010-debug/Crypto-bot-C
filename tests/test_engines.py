@@ -206,3 +206,40 @@ def test_c2_does_not_count_a_sweep_that_precedes_second_pivot_confirmation(monke
     df.loc[99,["open","high","low","close"]]=[99.8,100.0,99.5,99.5]
     results=__import__("engines").evaluate_symbol("B-TEST_USDT",df)
     assert not any(x.engine=="C2" and x.direction=="SHORT" for x in results)
+
+def test_c1_uses_session_high_as_it_existed_before_the_sweep(monkeypatch):
+    patch_prepared(monkeypatch)
+    df=indicated_frame(100,"2025-01-01T00:00:00Z")
+    df["high"]=105.0; df["low"]=90.0
+    df["open"]=100.0; df["close"]=100.0
+    # The sweep candle makes a new session high; the reference must remain
+    # the pre-sweep high of 105, not be recalculated as 106 afterward.
+    df.loc[98,["open","high","low","close"]]=[104.0,106.0,103.5,104.5]
+    df.loc[99,["open","high","low","close"]]=[104.0,104.9,103.8,104.5]
+    results=__import__("engines").evaluate_symbol("B-TEST_USDT",df)
+    signal=next((x for x in results if x.engine=="C1" and x.direction=="SHORT"),None)
+    assert signal is not None
+    assert signal.diagnostics["level"]==105.0
+    assert signal.diagnostics["sweep_bar"]==98
+
+def test_optional_hourly_level_and_taker_delta_flip_are_supporting_evidence():
+    from engines import _optional_confirmations
+    df=indicated_frame(288,"2025-01-01T00:00:00Z")
+    df["high"]=100.2; df["low"]=99.8; df["close"]=100.1; df["atr14"]=2.0
+    df["taker_delta"]=0.0
+    df.loc[286,"taker_delta"]=-5.0
+    df.loc[287,"taker_delta"]=7.0
+    components,diagnostics=_optional_confirmations(df,287,"LONG",{})
+    assert components["taker_delta_flip"]==1.0
+    assert components["nearby_1h_level"]==1.0
+    assert diagnostics["taker_delta_flip"] is True
+    assert diagnostics["hourly_level_type"]=="1h_low"
+    assert diagnostics["hourly_level_distance_atr"]<=0.25
+
+def test_optional_taker_delta_is_not_fabricated_when_feed_data_is_missing():
+    from engines import _optional_confirmations
+    df=indicated_frame(100)
+    components,diagnostics=_optional_confirmations(df,99,"LONG",{})
+    assert "taker_delta_flip" not in components
+    assert diagnostics["taker_delta_flip"] is False
+    assert diagnostics["taker_delta"] is None
