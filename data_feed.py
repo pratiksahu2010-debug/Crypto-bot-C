@@ -58,18 +58,24 @@ class CoinDCXFeed:
         self.last_event_at={}
         self.last_error=None
         self.last_connected_at=None
+        self.ping_task=None
         self._register()
     def _register(self):
         @self.sio.event
         async def connect():
             self.last_error=None
             self.last_connected_at=datetime.now(timezone.utc)
+            if self.ping_task is None or self.ping_task.done():
+                self.ping_task=asyncio.create_task(self._ping_loop())
             log.info("CoinDCX futures socket connected")
             for symbol in self.symbols:
                 await self.sio.emit("join",{"channelName":f"{symbol}_5m-futures"})
         @self.sio.event
         async def disconnect():
             self.last_error="CoinDCX futures socket disconnected"
+            task=self.ping_task
+            self.ping_task=None
+            if task and task is not asyncio.current_task(): task.cancel()
             log.warning("CoinDCX futures socket disconnected")
         @self.sio.on("candlestick")
         async def candlestick(message):
@@ -86,6 +92,17 @@ class CoinDCXFeed:
                     await self._queue_until_closed(candle)
                 except Exception:
                     log.exception("Rejected malformed CoinDCX futures candle item")
+    async def _ping_loop(self):
+        while self.sio.connected:
+            await asyncio.sleep(25)
+            if not self.sio.connected: break
+            try:
+                await self.sio.emit("ping",{"data":"Ping message"})
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("CoinDCX WebSocket application-level ping failed")
+                break
     async def _queue_until_closed(self,candle):
         symbol=candle["symbol"]
         key=(symbol,candle["open_time"].isoformat())
@@ -162,6 +179,10 @@ class CoinDCXFeed:
                 await asyncio.sleep(delay)
                 delay=min(delay*2,30)
     async def close(self):
+        if self.ping_task:
+            self.ping_task.cancel()
+            await asyncio.gather(self.ping_task,return_exceptions=True)
+            self.ping_task=None
         for task in list(self.close_tasks.values()):
             task.cancel()
         if self.close_tasks:
