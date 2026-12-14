@@ -146,13 +146,13 @@ def test_c2_equal_level_sweep_long_and_short(monkeypatch):
         df=indicated_frame()
         if direction=="LONG":
             df.loc[50,"high"]=105.0
-            df.loc[70,"pivot_low"]=df.loc[80,"pivot_low"]=True
-            df.loc[70,"pivot_low_price"]=100.0; df.loc[80,"pivot_low_price"]=100.1
+            df.loc[60,"pivot_low"]=df.loc[70,"pivot_low"]=df.loc[80,"pivot_low"]=True
+            df.loc[60,"pivot_low_price"]=100.0; df.loc[70,"pivot_low_price"]=105.0; df.loc[80,"pivot_low_price"]=100.1
             df.loc[99,["open","high","low","close"]]=[100.3,101.0,99.5,100.5]
         else:
             df.loc[50,"low"]=95.0
-            df.loc[70,"pivot_high"]=df.loc[80,"pivot_high"]=True
-            df.loc[70,"pivot_high_price"]=100.0; df.loc[80,"pivot_high_price"]=100.1
+            df.loc[60,"pivot_high"]=df.loc[70,"pivot_high"]=df.loc[80,"pivot_high"]=True
+            df.loc[60,"pivot_high_price"]=100.0; df.loc[70,"pivot_high_price"]=105.0; df.loc[80,"pivot_high_price"]=100.1
             df.loc[99,["open","high","low","close"]]=[100.0,100.5,99.5,99.5]
         results=__import__("engines").evaluate_symbol("B-TEST_USDT",df)
         assert any(x.engine=="C2" and x.direction==direction for x in results)
