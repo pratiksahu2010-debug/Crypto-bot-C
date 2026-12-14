@@ -79,7 +79,7 @@ class Store:
                  "target_1":p.target_1,"target_2":p.target_2,"score":r.score,"reason":r.reason,
                  "reward_risk_t1":p.reward_risk_t1,"time_stop_candles":p.time_stop_candles}
         for key in ("taker_delta_flip","taker_delta","previous_taker_delta","hourly_level",
-                    "hourly_level_type","hourly_level_hour_utc","hourly_level_distance_atr","market_warning","btc_context"):
+                    "hourly_level_type","hourly_level_hour_utc","hourly_level_distance_atr","market_warning","btc_context","taker_delta_method"):
             if key in r.diagnostics: payload[key]=r.diagnostics[key]
         record={**payload,"diagnostics":r.diagnostics}
         if await self.ensure_connected():
