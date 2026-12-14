@@ -30,23 +30,27 @@ def synthetic_c4(direction="SHORT", structure_shift=True):
           "volume":[1000.0]*n,"atr14":[4.0]*n,"rsi14":[50.0]*n,
           "adx14":[20.0]*n,"plus_di":[20.0]*n,"minus_di":[15.0]*n,
           "pivot_high":[False]*n,"pivot_low":[False]*n,
-          "rsi_pivot_high":[False]*n,"rsi_pivot_low":[False]*n}
+          "pivot_high_price":[float("nan")]*n,"pivot_low_price":[float("nan")]*n,
+          "rsi_pivot_high":[False]*n,"rsi_pivot_low":[False]*n,
+          "rsi_pivot_high_value":[float("nan")]*n,"rsi_pivot_low_value":[float("nan")]*n}
     if direction=="SHORT":
         data["high"][70]=101.0; data["high"][80]=101.3
         for k in range(71,80): data["low"][k]=98.5
         data["low"][90]=75.0
-        data["pivot_high"][70]=data["pivot_high"][80]=True
-        data["rsi_pivot_high"][70]=data["rsi_pivot_high"][80]=True
-        data["rsi14"][70]=70.0; data["rsi14"][80]=65.0
+        data["pivot_high"][73]=data["pivot_high"][83]=True
+        data["pivot_high_price"][73]=101.0; data["pivot_high_price"][83]=101.3
+        data["rsi_pivot_high"][73]=data["rsi_pivot_high"][83]=True
+        data["rsi_pivot_high_value"][73]=70.0; data["rsi_pivot_high_value"][83]=65.0
         data["open"][99]=98.0; data["high"][99]=99.0; data["low"][99]=96.0
         data["close"][99]=97.0 if structure_shift else 99.0
     else:
         data["low"][70]=99.0; data["low"][80]=98.7
         for k in range(71,80): data["high"][k]=101.5
         data["high"][90]=125.0
-        data["pivot_low"][70]=data["pivot_low"][80]=True
-        data["rsi_pivot_low"][70]=data["rsi_pivot_low"][80]=True
-        data["rsi14"][70]=30.0; data["rsi14"][80]=35.0
+        data["pivot_low"][73]=data["pivot_low"][83]=True
+        data["pivot_low_price"][73]=99.0; data["pivot_low_price"][83]=98.7
+        data["rsi_pivot_low"][73]=data["rsi_pivot_low"][83]=True
+        data["rsi_pivot_low_value"][73]=30.0; data["rsi_pivot_low_value"][83]=35.0
         data["open"][99]=103.0; data["high"][99]=104.0; data["low"][99]=102.0
         data["close"][99]=103.0 if structure_shift else 100.0
     return pd.DataFrame(data)
