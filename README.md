@@ -37,7 +37,7 @@ The development branch workflow runs the freezer when its script/workflow is cha
 
 The freezer:
 1. Reads the active USDT futures list.
-2. Reads the CoinDCX current-price map (direct or wrapped response shape) and uses its 24-hour base-asset volume `v` multiplied by last price `ls` as an estimated notional-turnover proxy.
+2. Reads the CoinDCX current-price map (direct or wrapped response shape) and ranks by `v × ls` as an estimated 24-hour USDT notional-turnover proxy. CoinDCX documents `v` as 24-hour volume but does not promise its unit is quote USDT, so this is an estimate rather than an exact traded-notional calculation.
 3. Verifies each candidate's instrument status, perpetual kind and USDT margin currency.
 4. Sorts by the proxy, applies the configured floor and writes `universe.txt` plus `universe_liquidity.csv`.
 5. Never pads the list. If fewer than 100 pass, the universe remains smaller.
@@ -57,8 +57,9 @@ Fill in:
 - `DATABASE_URL`: Neon PostgreSQL connection string with SSL enabled.
 - `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
 - `FEEDBACK_SECRET`: at least 32 random characters.
-- `PUBLIC_BASE_URL`: deployed Render URL.
+- `PUBLIC_BASE_URL`: deployed service URL.
 - `UNIVERSE_SYMBOLS` or a committed `universe.txt`.
+- Optional `TRADINGVIEW_EXCHANGE_PREFIX`: leave blank unless you have verified the exact TradingView namespace for the CoinDCX futures pair; the previously used `DELTAIN` prefix is not assumed valid for CoinDCX.
 
 Keep `SCAN_ENABLED=false` while configuring and verifying the service. The schema is applied at startup. To run locally:
 
