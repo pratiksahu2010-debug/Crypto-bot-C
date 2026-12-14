@@ -18,3 +18,14 @@ async def test_neon_unavailable_still_buffers_and_delivers_newest_first():
     await store.mark_delivered(rows[0]["id"],rows[0]["signal_id"])
     rows=await store.pending_alerts(10)
     assert [x["signal_id"] for x in rows]==["signal-old"]
+
+@pytest.mark.asyncio
+async def test_memory_retry_delay_is_scheduled_without_polling():
+    store=Store("")
+    t=datetime(2025,1,1,tzinfo=timezone.utc)
+    await store.save_signal_and_queue("signal-retry",result(t))
+    rows=await store.pending_alerts(10)
+    await store.mark_failed(rows[0]["id"],"temporary Telegram failure")
+    assert await store.pending_alerts(10)==[]
+    delay=await store.next_retry_delay()
+    assert delay is not None and 8.0<=delay<=10.0
