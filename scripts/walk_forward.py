@@ -31,7 +31,7 @@ def metrics(trades):
         "trade_count":len(returns),
         "win_rate":len(wins)/len(returns) if returns else 0.0,
         "net_expectancy":sum(returns)/len(returns) if returns else 0.0,
-        "profit_factor":gains/loss_abs if loss_abs else (None if not gains else "no_losses"),
+        "profit_factor":gains/loss_abs if loss_abs else None,
         "max_drawdown":max_dd,
         "average_win":sum(wins)/len(wins) if wins else 0.0,
         "average_loss":sum(losses)/len(losses) if losses else 0.0,
