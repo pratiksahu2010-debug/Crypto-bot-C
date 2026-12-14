@@ -59,6 +59,8 @@ def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
     # Confirmed pivots are marked only after all three right-hand candles exist.
     out["pivot_high"] = False
     out["pivot_low"] = False
+    out["rsi_pivot_high"] = False
+    out["rsi_pivot_low"] = False
     for i in range(3, len(out)-3):
         hi = out.high.iloc[i]
         lo = out.low.iloc[i]
@@ -66,6 +68,13 @@ def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
             out.loc[out.index[i], "pivot_high"] = True
         if lo < out.low.iloc[i-3:i].min() and lo <= out.low.iloc[i+1:i+4].min():
             out.loc[out.index[i], "pivot_low"] = True
+        rv = out.rsi14.iloc[i]
+        left_rsi=out.rsi14.iloc[i-3:i]
+        right_rsi=out.rsi14.iloc[i+1:i+4]
+        if np.isfinite(rv) and rv > left_rsi.max() and rv >= right_rsi.max():
+            out.loc[out.index[i], "rsi_pivot_high"] = True
+        if np.isfinite(rv) and rv < left_rsi.min() and rv <= right_rsi.min():
+            out.loc[out.index[i], "rsi_pivot_low"] = True
     return out
 
 def same_time_slot_rvol(df: pd.DataFrame, lookback_days: int = 10) -> pd.Series:
