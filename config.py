@@ -22,7 +22,7 @@ class Settings(BaseSettings):
     scan_enabled: bool = False
     signal_only: bool = True
     orders_enabled: bool = False
-    tradingview_exchange_prefix: str = "DELTAIN"
+    tradingview_exchange_prefix: str = ""
     btc_context_symbol: str = "B-BTC_USDT"
     taker_delta_symbol_limit: int = 25
     hourly_level_near_atr: float = 0.25
