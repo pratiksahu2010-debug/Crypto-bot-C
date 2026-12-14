@@ -135,29 +135,31 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
                 components["same_time_slot_rvol"]=settings.supporting_evidence_points
             out.append(_result("C2",symbol,direction,row,f"equal-pivot sweep and reclaim within {settings.c2_reclaim_bars} completed candles",plan,score_components=components,
                 level=level,pivots=[a,b],sweep_bar=int(sweep_time),overshoot_atr=overshoot/row.atr14))
-    # C3: prior 20-bar range no wider than 3 ATR; breakout close then re-entry within two bars.
-    prior=df.iloc[max(0,i-settings.c3_range_lookback-2):i]
-    if len(prior)>=settings.c3_range_lookback:
-        hi,lo=float(prior.high.iloc[-settings.c3_range_lookback:].max()),float(prior.low.iloc[-settings.c3_range_lookback:].min())
-        if hi-lo<=settings.c3_max_range_atr*row.atr14:
-            for j in range(max(1,i-settings.c3_reentry_bars),i):
-                brk=df.iloc[j]
-                if brk.close>hi and row.close<hi:
-                    direction="SHORT"; extreme=float(max(brk.high,row.high))
-                elif brk.close<lo and row.close>lo:
-                    direction="LONG"; extreme=float(min(brk.low,row.low))
-                else: continue
-                if _strong_trend_veto(df,i,direction): break
-                plan=build_plan(direction,float(row.close),extreme,float(row.atr14),lo,hi)
-                breakout_rvol=float(df.rvol.iloc[j]) if np.isfinite(df.rvol.iloc[j]) else None
-                prior_rvol=float(df.rvol.iloc[j-1]) if j>0 and np.isfinite(df.rvol.iloc[j-1]) else None
-                weak_volume=(breakout_rvol is not None and breakout_rvol<settings.rvol_support_threshold) or (breakout_rvol is not None and prior_rvol is not None and breakout_rvol<prior_rvol)
-                if plan:
-                    components={"mandatory_false_breakout_reentry":settings.engine_setup_base_score}
-                    if weak_volume: components["weak_breakout_volume"]=settings.supporting_evidence_points
-                    out.append(_result("C3",symbol,direction,row,f"false breakout re-entry within {settings.c3_reentry_bars} completed candles",plan,score_components=components,
-                    range_high=hi,range_low=lo,breakout_bar=j,breakout_rvol=breakout_rvol,weak_breakout_volume=weak_volume))
-                break
+    # C3: breakout close must be outside the 20 bars BEFORE the breakout candle.
+    lower_j=max(settings.c3_range_lookback-1,i-settings.c3_reentry_bars)
+    for j in range(i-1,lower_j-1,-1):
+        range_df=df.iloc[j-settings.c3_range_lookback:j]
+        if len(range_df)<settings.c3_range_lookback: continue
+        hi,lo=float(range_df.high.max()),float(range_df.low.min())
+        if hi-lo>settings.c3_max_range_atr*row.atr14: continue
+        brk=df.iloc[j]
+        if brk.close>hi and row.close<hi:
+            direction="SHORT"; extreme=float(max(brk.high,row.high))
+        elif brk.close<lo and row.close>lo:
+            direction="LONG"; extreme=float(min(brk.low,row.low))
+        else:
+            continue
+        if _strong_trend_veto(df,i,direction): break
+        plan=build_plan(direction,float(row.close),extreme,float(row.atr14),lo,hi)
+        breakout_rvol=float(df.rvol.iloc[j]) if np.isfinite(df.rvol.iloc[j]) else None
+        prior_rvol=float(df.rvol.iloc[j-1]) if j>0 and np.isfinite(df.rvol.iloc[j-1]) else None
+        weak_volume=(breakout_rvol is not None and breakout_rvol<settings.rvol_support_threshold) or (breakout_rvol is not None and prior_rvol is not None and breakout_rvol<prior_rvol)
+        if plan:
+            components={"mandatory_false_breakout_reentry":settings.engine_setup_base_score}
+            if weak_volume: components["weak_breakout_volume"]=settings.supporting_evidence_points
+            out.append(_result("C3",symbol,direction,row,f"false breakout re-entry within {settings.c3_reentry_bars} completed candles",plan,score_components=components,
+                range_high=hi,range_low=lo,breakout_bar=j,breakout_rvol=breakout_rvol,weak_breakout_volume=weak_volume))
+        break
     # C4: confirmed price/RSI divergence and a close through intervening structure.
     highs=_pivot_indices(df.iloc[:i+1],"pivot_high")
     lows=_pivot_indices(df.iloc[:i+1],"pivot_low")
