@@ -32,7 +32,7 @@ async def build(limit: int, minimum: float):
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--limit",type=int,default=100)
-    parser.add_argument("--min-quote-volume-usdt",type=float,default=0.0)
+    parser.add_argument("--min-quote-volume-usdt",type=float,default=1_000_000.0)
     parser.add_argument("--output",default="universe.txt")
     parser.add_argument("--report",default="universe_liquidity.csv")
     args=parser.parse_args()
