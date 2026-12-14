@@ -16,11 +16,14 @@ class Telegram:
         base=settings.public_base_url.rstrip("/")
         # Signed feedback links are attached by the app's feedback signer.
         from feedback import feedback_url
-        buttons=[
-          [{"text":"TradingView chart","url":f"https://www.tradingview.com/chart/?symbol={settings.tradingview_exchange_prefix}:{payload['symbol'].replace('B-','').replace('_','')}.P"}],
+        buttons=[]
+        if settings.tradingview_exchange_prefix.strip():
+            chart_symbol=payload["symbol"].replace("B-","").replace("_","")
+            buttons.append([{"text":"TradingView chart","url":f"https://www.tradingview.com/chart/?symbol={settings.tradingview_exchange_prefix.strip()}:{chart_symbol}.P"}])
+        buttons.extend([
           [{"text":"Good entry","url":feedback_url(base,sid,"good")},{"text":"Too early","url":feedback_url(base,sid,"early")}],
           [{"text":"Too late","url":feedback_url(base,sid,"late")},{"text":"Bad signal","url":feedback_url(base,sid,"bad")}]
-        ]
+        ])
         text=(f"{payload['direction']} — {payload['symbol']}\nEngine: {payload['engine']}\n"
               f"Entry: {payload['entry']}\nSL: {payload['stop_loss']}\n"
               f"T1: {payload['target_1']}\nT2: {payload['target_2']}\n"
