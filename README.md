@@ -65,7 +65,7 @@ uvicorn app:app --host 0.0.0.0 --port 10000
 
 ## Render
 
-Use the included `render.yaml` as a Blueprint. Set the environment variables in the Render dashboard. Keep `SCAN_ENABLED=false` until the universe, credentials, WebSocket feed and database are verified. Then enable scanning for shadow/alert-only operation. `GET /ping` and `HEAD /ping` return an empty 204 response. `/health` reports scanner, database, socket and stale-symbol state; the feed watchdog sends one Telegram status alert per degraded-feed episode and rearms after recovery.
+Use the included `render.yaml` as a Blueprint. Set the environment variables in the Render dashboard. Keep `SCAN_ENABLED=false` until the universe, credentials, WebSocket feed and database are verified. Then enable scanning for shadow/alert-only operation. `GET /ping` and `HEAD /ping` return an empty 204 response without database or exchange work. If you use an external uptime monitor to keep a free web service warm, ping `/ping` at a modest interval; this endpoint is intentionally not a market-data health check. `/health` reports scanner, database, socket and stale-symbol state; the feed watchdog sends one Telegram status alert per degraded-feed episode and rearms after recovery.
 
 ## Chronological walk-forward report
 
