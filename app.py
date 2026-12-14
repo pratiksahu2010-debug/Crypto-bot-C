@@ -108,6 +108,7 @@ async def lifespan(app: FastAPI):
                     frame=await feed.backfill(symbol,settings.candle_history)
                     if len(frame)>=80:
                         runtime["frames"][symbol]=frame
+                        await runtime["store"].recover_history(symbol,frame)
                         runtime["last_candle"][symbol]=pd.Timestamp(frame.open_time.iloc[-1]).to_pydatetime()+pd.Timedelta(minutes=5)
                     else: log.warning("Symbol %s not evaluated: only %s historical candles",symbol,len(frame))
                 except Exception as exc:
