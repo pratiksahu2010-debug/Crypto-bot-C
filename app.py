@@ -72,13 +72,16 @@ async def lifespan(app: FastAPI):
         runtime["symbols"]=symbols
         feed=CoinDCXFeed(symbols,_dispatch_candle)
         runtime["feed"]=feed
-        for symbol in symbols:
-            try:
-                frame=await feed.backfill(symbol,settings.candle_history)
-                if len(frame)>=80: runtime["frames"][symbol]=frame
-                else: log.warning("Symbol %s not evaluated: only %s historical candles",symbol,len(frame))
-            except Exception as exc:
-                log.error("Symbol %s not evaluated: historical backfill failed: %s",symbol,exc)
+        semaphore=asyncio.Semaphore(5)
+        async def load_history(symbol):
+            async with semaphore:
+                try:
+                    frame=await feed.backfill(symbol,settings.candle_history)
+                    if len(frame)>=80: runtime["frames"][symbol]=frame
+                    else: log.warning("Symbol %s not evaluated: only %s historical candles",symbol,len(frame))
+                except Exception as exc:
+                    log.error("Symbol %s not evaluated: historical backfill failed: %s",symbol,exc)
+        await asyncio.gather(*(load_history(symbol) for symbol in symbols)
         runtime["queue_task"]=asyncio.create_task(_queue_worker())
         runtime["task"]=asyncio.create_task(feed.run())
         runtime["started"]=True
