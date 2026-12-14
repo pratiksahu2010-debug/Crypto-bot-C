@@ -25,3 +25,28 @@ def test_extracts_official_futures_candlestick_array_envelope():
     assert len(items)==1
     assert items[0]["pair"]=="B-BTC_USDT"
     assert channel=="B-BTC_USDT_5m-futures"
+
+import asyncio
+import time
+import pytest
+from data_feed import CoinDCXFeed
+
+@pytest.mark.asyncio
+async def test_futures_candle_is_processed_only_after_close_and_once():
+    received=[]
+    feed=CoinDCXFeed(["B-BTC_USDT"],lambda candle: _append(received,candle))
+    now=time.time()
+    candle={"symbol":"B-BTC_USDT","open_time":datetime.fromtimestamp(now-299,tz=timezone.utc),
+            "close_time":datetime.fromtimestamp(now+0.08,tz=timezone.utc),
+            "open":100.0,"high":102.0,"low":99.0,"close":101.0,"volume":10.0}
+    await feed._queue_until_closed(candle)
+    assert received==[]
+    await asyncio.sleep(0.18)
+    assert len(received)==1
+    changed={**candle,"close":101.5}
+    await feed._queue_until_closed(changed)
+    assert len(received)==1
+    await feed.close()
+
+async def _append(target,value):
+    target.append(value)
