@@ -61,6 +61,9 @@ class CoinDCXFeed:
             ([settings.btc_context_symbol] if settings.taker_delta_symbol_limit>0 else [])))
         self.on_closed_candle=on_closed_candle
         self.trade_delta={}
+        self.last_trade_price={}
+        self.last_trade_sign={}
+        self.last_trade_timestamp={}
         self.sio=socketio.AsyncClient(reconnection=True,reconnection_attempts=0,reconnection_delay=1,reconnection_delay_max=30)
         self.last_event={}
         self.pending_candles={}
@@ -174,16 +177,24 @@ class CoinDCXFeed:
             if symbol not in self.trade_symbols: continue
             try:
                 quantity=float(item.get("q",item.get("quantity")))
+                price=float(item.get("p",item.get("price")))
                 raw_time=float(item.get("T",item.get("timestamp")))
                 timestamp=raw_time/1000 if raw_time>=10**12 else raw_time
-                if quantity<=0 or not pd.notna(quantity): continue
-                maker=item.get("m",item.get("is_maker"))
-                is_maker=(maker is True or str(maker).lower() in {"1","true","yes"})
-                signed=-quantity if is_maker else quantity
+                if quantity<=0 or price<=0 or not pd.notna(quantity) or not pd.notna(price): continue
+                if timestamp<self.last_trade_timestamp.get(symbol,0): continue
+                previous=self.last_trade_price.get(symbol)
+                if previous is None: sign=0
+                elif price>previous: sign=1
+                elif price<previous: sign=-1
+                else: sign=self.last_trade_sign.get(symbol,0)
+                self.last_trade_price[symbol]=price
+                self.last_trade_timestamp[symbol]=timestamp
+                if sign==0: continue
+                self.last_trade_sign[symbol]=sign
                 stamp=datetime.fromtimestamp(timestamp,tz=timezone.utc)
                 bucket=stamp.replace(minute=(stamp.minute//5)*5,second=0,microsecond=0)
                 key=(symbol,bucket.isoformat())
-                self.trade_delta[key]=self.trade_delta.get(key,0.0)+signed
+                self.trade_delta[key]=self.trade_delta.get(key,0.0)+sign*quantity
             except (TypeError,ValueError,OverflowError):
                 log.debug("Ignoring malformed CoinDCX futures trade event: %s",item)
     async def backfill(self,symbol: str,limit: int=500) -> pd.DataFrame:
@@ -237,4 +248,7 @@ class CoinDCXFeed:
         self.close_tasks.clear()
         self.pending_candles.clear()
         self.trade_delta.clear()
+        self.last_trade_price.clear()
+        self.last_trade_sign.clear()
+        self.last_trade_timestamp.clear()
         if self.sio.connected: await self.sio.disconnect()
