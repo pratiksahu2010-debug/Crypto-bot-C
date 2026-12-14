@@ -1,0 +1,19 @@
+from datetime import datetime, timezone
+from data_feed import normalize_candle_payload
+
+BASE={"open":"100","high":"102","low":"99","close":"101","volume":"10"}
+
+def test_normalizes_seconds_and_decimal_close_time():
+    row=normalize_candle_payload("B-BTC_USDT",{**BASE,"open_time":1705514400,"close_time":1705514699.999})
+    assert row["open_time"].timestamp()==1705514400
+    assert row["close_time"].timestamp()==1705514699.999
+
+def test_normalizes_millisecond_timestamps():
+    row=normalize_candle_payload("B-BTC_USDT",{**BASE,"open_time":1705514400000,"close_time":1705514699999})
+    assert row["open_time"].timestamp()==1705514400
+    assert row["close_time"].timestamp()==1705514699.999
+
+def test_missing_close_time_uses_five_minute_boundary():
+    row=normalize_candle_payload("B-BTC_USDT",{**BASE,"open_time":1705514400})
+    assert row["close_time"].timestamp()==1705514699.999
+    assert row["open_time"].tzinfo==timezone.utc
