@@ -288,19 +288,42 @@ class Store:
               COUNT(*) FILTER(WHERE status='DATA_GAP') data_gap_unknown,
               COUNT(*) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP') AND net_return>0) wins,
               AVG(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP')) expectancy,
+              AVG(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP') AND net_return>0) average_win,
+              AVG(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP') AND net_return<0) average_loss,
               SUM(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP') AND net_return>0) gains,
               ABS(SUM(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP') AND net_return<0)) losses,
               AVG(mfe_r) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP')) avg_mfe_r,
               AVG(mae_r) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP')) avg_mae_r
               FROM signals""")
-            by_engine=await c.fetch("""SELECT engine,COUNT(*) total,AVG(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP')) expectancy,
+            by_engine=await c.fetch("""SELECT engine,COUNT(*) total,
+              AVG(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP')) expectancy,
               COUNT(*) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP')) closed,
-              COUNT(*) FILTER(WHERE status='DATA_GAP') data_gap_unknown FROM signals GROUP BY engine ORDER BY engine""")
-            by_symbol=await c.fetch("""SELECT symbol,COUNT(*) total,AVG(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP')) expectancy,
+              COUNT(*) FILTER(WHERE status='DATA_GAP') data_gap_unknown,
+              COUNT(*) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP') AND net_return>0) wins,
+              AVG(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP') AND net_return>0) average_win,
+              AVG(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP') AND net_return<0) average_loss,
+              SUM(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP') AND net_return>0) gains,
+              ABS(SUM(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP') AND net_return<0)) losses
+              FROM signals GROUP BY engine ORDER BY engine""")
+            by_symbol=await c.fetch("""SELECT symbol,COUNT(*) total,
+              AVG(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP')) expectancy,
               COUNT(*) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP')) closed,
-              COUNT(*) FILTER(WHERE status='DATA_GAP') data_gap_unknown FROM signals GROUP BY symbol ORDER BY symbol""")
-            data=dict(overall)
-            data["win_rate"]=(data["wins"]/data["closed"]) if data["closed"] else 0.0
-            data["profit_factor"]=(data["gains"]/data["losses"]) if data["losses"] else None
-            return {"overall":data,"by_engine":[dict(x) for x in by_engine],
-                    "by_symbol":[dict(x) for x in by_symbol],"database":"connected"}
+              COUNT(*) FILTER(WHERE status='DATA_GAP') data_gap_unknown,
+              COUNT(*) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP') AND net_return>0) wins,
+              AVG(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP') AND net_return>0) average_win,
+              AVG(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP') AND net_return<0) average_loss,
+              SUM(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP') AND net_return>0) gains,
+              ABS(SUM(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP') AND net_return<0)) losses
+              FROM signals GROUP BY symbol ORDER BY symbol""")
+            def enrich(record):
+                item=dict(record)
+                closed=int(item.get("closed") or 0)
+                wins=int(item.get("wins") or 0)
+                gains=float(item["gains"] or 0.0)
+                losses=float(item["losses"] or 0.0)
+                item["win_rate"]=wins/closed if closed else 0.0
+                item["profit_factor"]=gains/losses if losses else None
+                return item
+            data=enrich(overall)
+            return {"overall":data,"by_engine":[enrich(x) for x in by_engine],
+                    "by_symbol":[enrich(x) for x in by_symbol],"database":"connected"}
