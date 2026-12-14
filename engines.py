@@ -126,10 +126,16 @@ def evaluate_symbol(symbol: str, raw: pd.DataFrame) -> list[EngineResult]:
     # C4: confirmed price/RSI divergence and a close through intervening structure.
     highs=_pivot_indices(df.iloc[:i],"pivot_high")
     lows=_pivot_indices(df.iloc[:i],"pivot_low")
-    for piv,direction in ((highs,"SHORT"),(lows,"LONG")):
+    for piv,direction,rsi_col in ((highs,"SHORT","rsi_pivot_high"),(lows,"LONG","rsi_pivot_low")):
         if len(piv)<2: continue
         a,b=piv[-2],piv[-1]
-        rsi_a,rsi_b=float(df.rsi14.iloc[a]),float(df.rsi14.iloc[b])
+        rsi_pivots=_pivot_indices(df.iloc[:i],rsi_col)
+        def nearest_rsi_pivot(price_pivot):
+            candidates=[p for p in rsi_pivots if abs(p-price_pivot)<=3]
+            return min(candidates,key=lambda p:abs(p-price_pivot)) if candidates else None
+        ra,rb=nearest_rsi_pivot(a),nearest_rsi_pivot(b)
+        if ra is None or rb is None or ra==rb: continue
+        rsi_a,rsi_b=float(df.rsi14.iloc[ra]),float(df.rsi14.iloc[rb])
         price_a=float(df.high.iloc[a] if direction=="SHORT" else df.low.iloc[a])
         price_b=float(df.high.iloc[b] if direction=="SHORT" else df.low.iloc[b])
         divergent=(price_b>price_a and rsi_b<=rsi_a-3 and rsi_a>60) if direction=="SHORT" else (price_b<price_a and rsi_b>=rsi_a+3 and rsi_a<40)
@@ -147,5 +153,5 @@ def evaluate_symbol(symbol: str, raw: pd.DataFrame) -> list[EngineResult]:
             extreme=float(min(df.low.iloc[b],row.low))
         plan=build_plan(direction,float(row.close),extreme,float(row.atr14),range_low,range_high)
         if plan: out.append(_result("C4",symbol,direction,row,"confirmed RSI divergence plus mandatory structure shift",plan,
-            price_pivots=[a,b],rsi_first=rsi_a,rsi_second=rsi_b,structure=structure))
+            price_pivots=[a,b],rsi_pivots=[ra,rb],rsi_first=rsi_a,rsi_second=rsi_b,structure=structure))
     return out
