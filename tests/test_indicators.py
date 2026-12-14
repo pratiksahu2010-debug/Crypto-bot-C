@@ -23,6 +23,18 @@ def test_pivots_require_right_hand_confirmation():
     df=sample()
     df.loc[50,"high"]=150
     out=add_indicators(df)
-    assert bool(out.pivot_high.iloc[50])
+    assert not bool(out.pivot_high.iloc[50])
+    assert bool(out.pivot_high.iloc[53])
     truncated=add_indicators(df.iloc[:53])
     assert not bool(truncated.pivot_high.iloc[50])
+    assert len(truncated)==53
+    assert not bool(truncated.pivot_high.any())
+
+def test_pivot_events_are_emitted_only_when_third_right_bar_is_available():
+    df=sample(80)
+    df.loc[30,"high"]=150
+    early=add_indicators(df.iloc[:33])
+    confirmed=add_indicators(df.iloc[:34])
+    assert not bool(early.pivot_high.any())
+    assert bool(confirmed.pivot_high.iloc[33])
+    assert confirmed.pivot_high_price.iloc[33]==150
