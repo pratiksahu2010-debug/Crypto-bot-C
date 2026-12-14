@@ -13,6 +13,7 @@ import pandas as pd
 
 from backtest import BacktestConfig, run_backtest
 from indicators import validate_frame
+from config import settings
 
 
 def metrics(trades):
@@ -51,8 +52,8 @@ def main():
     parser.add_argument("--csv",required=True)
     parser.add_argument("--symbol",required=True)
     parser.add_argument("--train-fraction",type=float,default=0.70)
-    parser.add_argument("--fee-rate",type=float,default=0.0005)
-    parser.add_argument("--slippage-rate",type=float,default=0.0002)
+    parser.add_argument("--fee-rate",type=float,default=settings.taker_fee_rate)
+    parser.add_argument("--slippage-rate",type=float,default=settings.slippage_rate)
     parser.add_argument("--output",default="walk_forward_report.json")
     args=parser.parse_args()
     if not 0.5<=args.train_fraction<0.9:
