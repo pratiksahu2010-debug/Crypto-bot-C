@@ -54,6 +54,14 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_strategy_settings(self):
+        if self.candle_timeframe != "5m":
+            raise ValueError("Bot C only supports completed 5m candles")
+        if self.candle_history < 80 or self.max_candle_age_seconds < 1:
+            raise ValueError("candle history/freshness settings are invalid")
+        if self.alert_batch_size < 1 or self.alert_retry_seconds < 1:
+            raise ValueError("alert batch/retry settings must be positive")
+        if self.taker_fee_rate < 0 or self.slippage_rate < 0:
+            raise ValueError("fee and slippage rates cannot be negative")
         if self.min_closed_signals_for_optimization < 1:
             raise ValueError("MIN_CLOSED_SIGNALS_FOR_OPTIMIZATION must be positive")
         if not 0 <= self.alert_score_threshold <= 10:
