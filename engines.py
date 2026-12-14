@@ -38,6 +38,49 @@ def _vwap_ema_confirmation(df, idx: int, direction: str) -> bool:
         ema_cross=np.isfinite(ema_now) and np.isfinite(ema_prev) and row.close>ema_now and prev.close<=ema_prev
     return bool(vwap_cross or ema_cross)
 
+def _completed_hourly_levels(df: pd.DataFrame, idx: int) -> dict:
+    # Build only from 12 completed 5m candles per UTC hour; never include the current hour.
+    if idx<12: return {"highs":[],"lows":[]}
+    prior=df.iloc[:idx].copy()
+    times=pd.to_datetime(prior.open_time,utc=True)
+    current_hour=pd.to_datetime(df.open_time.iloc[idx],utc=True).floor("h")
+    prior["_hour"]=times.dt.floor("h")
+    prior=prior[prior["_hour"]<current_hour]
+    if prior.empty: return {"highs":[],"lows":[]}
+    grouped=prior.groupby("_hour").agg(high=("high","max"),low=("low","min"),count=("close","size"))
+    complete=grouped[grouped["count"]==12].tail(24)
+    return {
+        "highs":[(stamp,float(row.high)) for stamp,row in complete.iterrows()],
+        "lows":[(stamp,float(row.low)) for stamp,row in complete.iterrows()]
+    }
+
+
+def _optional_confirmations(df: pd.DataFrame, idx: int, direction: str, cache: dict):
+    components={}
+    diagnostics={"taker_delta_flip":False,"taker_delta":None,"previous_taker_delta":None}
+    if "taker_delta" in df.columns and idx>=1:
+        current=df.taker_delta.iloc[idx]
+        previous=df.taker_delta.iloc[idx-1]
+        if pd.notna(current) and pd.notna(previous):
+            current=float(current); previous=float(previous)
+            flip=(previous<0<current) if direction=="LONG" else (previous>0>current)
+            diagnostics.update({"taker_delta_flip":bool(flip),"taker_delta":current,"previous_taker_delta":previous})
+            if flip: components["taker_delta_flip"]=settings.supporting_evidence_points
+    if "hourly_levels" not in cache:
+        cache["hourly_levels"]=_completed_hourly_levels(df,idx)
+    candidates=cache["hourly_levels"]["lows" if direction=="LONG" else "highs"]
+    if candidates and np.isfinite(df.atr14.iloc[idx]) and df.atr14.iloc[idx]>0:
+        close=float(df.close.iloc[idx]); atr_value=float(df.atr14.iloc[idx])
+        stamp,level=min(candidates,key=lambda item:abs(close-item[1]))
+        distance=abs(close-level)/atr_value
+        if distance<=settings.hourly_level_near_atr:
+            components["nearby_1h_level"]=settings.supporting_evidence_points
+            diagnostics.update({"hourly_level":level,
+                "hourly_level_type":"1h_low" if direction=="LONG" else "1h_high",
+                "hourly_level_hour_utc":stamp.isoformat(),"hourly_level_distance_atr":distance})
+    return components,diagnostics
+
+
 def _levels(df: pd.DataFrame, idx: int) -> dict[str, tuple[float, float, float]]:
     prior = df.iloc[:idx].copy()
     if prior.empty: return {}
@@ -93,6 +136,7 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
     row=df.iloc[i]
     if not np.isfinite(row.atr14) or row.atr14<=0 or not np.isfinite(row.rsi14): return []
     out=[]
+    optional_cache={}
     # C1: evaluate each level as it existed immediately before each candidate sweep.
     # This matters for current-session highs/lows, which change as new candles print.
     sweep_start=max(0,i-settings.c1_reclaim_bars+1)
@@ -129,12 +173,14 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
                 components["sweep_candle_rvol"]=settings.supporting_evidence_points
             if _vwap_ema_confirmation(df,i,direction):
                 components["vwap_or_ema9_confirmation"]=settings.supporting_evidence_points
+            optional_components,optional_diag=_optional_confirmations(df,i,direction,optional_cache)
+            components.update(optional_components)
             out.append(_result("C1",symbol,direction,row,
                 f"{name} sweep and reclaim within {settings.c1_reclaim_bars} completed candles",plan,
                 score_components=components,level=level,sweep_bar=sweep_bar,
                 reclaim_bars=i-sweep_bar+1,wick_ratio=wick_ratio,rvol=sweep_rvol,
                 reclaim_rvol=float(row.rvol) if np.isfinite(row.rvol) else None,
-                reference_range={"low":range_low,"high":range_high}))
+                reference_range={"low":range_low,"high":range_high},**optional_diag))
         else:
             log.debug("Bot C rejection engine=C1 symbol=%s direction=%s reason=invalid_reference_range_stop_distance_or_reward_risk",symbol,direction)
     # C2: confirmed equal pivots; sweep may occur on any of the last three completed bars.
@@ -180,8 +226,10 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
                 components["sweep_candle_rvol"]=settings.supporting_evidence_points
             if _vwap_ema_confirmation(df,i,direction):
                 components["vwap_or_ema9_confirmation"]=settings.supporting_evidence_points
+            optional_components,optional_diag=_optional_confirmations(df,i,direction,optional_cache)
+            components.update(optional_components)
             out.append(_result("C2",symbol,direction,row,f"equal-pivot sweep and reclaim within {settings.c2_reclaim_bars} completed candles",plan,score_components=components,
-                level=level,pivots=[a,b],sweep_bar=int(sweep_time),sweep_extreme=extreme,overshoot_atr=overshoot/row.atr14,sweep_rvol=sweep_rvol))
+                level=level,pivots=[a,b],sweep_bar=int(sweep_time),sweep_extreme=extreme,overshoot_atr=overshoot/row.atr14,sweep_rvol=sweep_rvol,**optional_diag))
         else:
             log.debug("Bot C rejection engine=C2 symbol=%s direction=%s reason=invalid_reference_range_stop_distance_or_reward_risk",symbol,direction)
     # C3: breakout close must be outside the 20 bars BEFORE the breakout candle.
@@ -206,8 +254,10 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
         if plan:
             components={"mandatory_false_breakout_reentry":settings.engine_setup_base_score}
             if weak_volume: components["weak_breakout_volume"]=settings.supporting_evidence_points
+            optional_components,optional_diag=_optional_confirmations(df,i,direction,optional_cache)
+            components.update(optional_components)
             out.append(_result("C3",symbol,direction,row,f"false breakout re-entry within {settings.c3_reentry_bars} completed candles",plan,score_components=components,
-                range_high=hi,range_low=lo,breakout_bar=j,breakout_rvol=breakout_rvol,weak_breakout_volume=weak_volume))
+                range_high=hi,range_low=lo,breakout_bar=j,breakout_rvol=breakout_rvol,weak_breakout_volume=weak_volume,**optional_diag))
             break
         log.debug("Bot C rejection engine=C3 symbol=%s direction=%s reason=invalid_reference_range_stop_distance_or_reward_risk",symbol,direction)
     # C4: confirmed price/RSI divergence and a close through intervening structure.
@@ -245,8 +295,10 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
             vwap_confirm=_vwap_ema_confirmation(df,i,direction)
             components={"mandatory_divergence_structure_shift":settings.engine_setup_base_score}
             if vwap_confirm: components["vwap_or_ema9_confirmation"]=settings.supporting_evidence_points
+            optional_components,optional_diag=_optional_confirmations(df,i,direction,optional_cache)
+            components.update(optional_components)
             out.append(_result("C4",symbol,direction,row,"confirmed RSI divergence plus mandatory structure shift",plan,score_components=components,
-            price_pivots=[a,b],rsi_pivots=[ra,rb],rsi_first=rsi_a,rsi_second=rsi_b,structure=structure))
+            price_pivots=[a,b],rsi_pivots=[ra,rb],rsi_first=rsi_a,rsi_second=rsi_b,structure=structure,**optional_diag))
         else:
             log.debug("Bot C rejection engine=C4 symbol=%s direction=%s reason=invalid_reference_range_stop_distance_or_reward_risk",symbol,direction)
     accepted=[result for result in out if result.score>=settings.alert_score_threshold]
