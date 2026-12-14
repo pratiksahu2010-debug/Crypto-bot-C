@@ -28,6 +28,7 @@ async def _dispatch_candle(candle):
     runtime["frames"][symbol]=frame
     runtime["last_candle"][symbol]=candle["close_time"]
     try:
+        await runtime["store"].process_candle(symbol,candle)
         results=evaluate_symbol(symbol,frame)
         for result in results:
             if result.direction is None or result.plan is None: continue
@@ -106,6 +107,18 @@ async def health():
             "feed_connected":bool(runtime["feed"] and runtime["feed"].sio.connected),
             "last_candle_utc":{k:v.isoformat() for k,v in runtime["last_candle"].items()},
             "feed_error":runtime["feed_error"]}
+@app.get("/stats")
+async def stats():
+    if runtime["store"] is None: raise HTTPException(status_code=503,detail="Database unavailable")
+    return await runtime["store"].stats()
+
+@app.get("/report")
+async def report():
+    if runtime["store"] is None: raise HTTPException(status_code=503,detail="Database unavailable")
+    data=await runtime["store"].stats()
+    return {"report_type":"observed_signal_outcomes","warning":"Live results are descriptive, not a profitability guarantee.",
+            "overall":data["overall"],"by_engine":data["by_engine"]}
+
 @app.get("/fb",response_class=HTMLResponse)
 async def feedback(sid:str=Query(min_length=8,max_length=64),v:str=Query(),sig:str=Query()):
     try: valid=verify(sid,v,sig)
