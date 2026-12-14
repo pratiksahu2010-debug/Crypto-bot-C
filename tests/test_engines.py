@@ -72,3 +72,18 @@ def test_c4_confirmed_divergence_and_structure_shift_both_directions(monkeypatch
     long=engines.evaluate_symbol("B-TEST_USDT",synthetic_c4("LONG",True))
     assert any(r.engine=="C4" and r.direction=="SHORT" for r in short)
     assert any(r.engine=="C4" and r.direction=="LONG" for r in long)
+
+def test_prepared_prefix_matches_recomputed_prefix_without_lookahead():
+    from indicators import add_indicators, same_time_slot_rvol
+    from engines import evaluate_prepared_symbol
+    data=frame(130)
+    prepared=add_indicators(data)
+    prepared["rvol"]=same_time_slot_rvol(prepared)
+    for end in range(80,len(data)+1):
+        expected=evaluate_symbol("B-BTC_USDT",data.iloc[:end])
+        actual=evaluate_prepared_symbol("B-BTC_USDT",prepared.iloc[:end])
+        key=lambda items: [(x.engine,x.direction,x.candle_time,
+                            x.plan.entry if x.plan else None,
+                            x.plan.stop_loss if x.plan else None,
+                            x.plan.target_1 if x.plan else None) for x in items]
+        assert key(actual)==key(expected)
