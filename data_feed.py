@@ -57,7 +57,10 @@ def normalize_candle_payload(symbol: str, data: dict) -> dict:
 class CoinDCXFeed:
     def __init__(self, symbols, on_closed_candle):
         self.symbols=symbols
+        self.trade_symbols=list(dict.fromkeys(symbols[:settings.taker_delta_symbol_limit] +
+            ([settings.btc_context_symbol] if settings.taker_delta_symbol_limit>0 else [])))
         self.on_closed_candle=on_closed_candle
+        self.trade_delta={}
         self.sio=socketio.AsyncClient(reconnection=True,reconnection_attempts=0,reconnection_delay=1,reconnection_delay_max=30)
         self.last_event={}
         self.pending_candles={}
@@ -77,6 +80,8 @@ class CoinDCXFeed:
             log.info("CoinDCX futures socket connected")
             for symbol in self.symbols:
                 await self.sio.emit("join",{"channelName":f"{symbol}_5m-futures"})
+            for symbol in self.trade_symbols:
+                await self.sio.emit("join",{"channelName":f"{symbol}@trades-futures"})
         @self.sio.event
         async def disconnect():
             self.last_error="CoinDCX futures socket disconnected"
@@ -84,6 +89,9 @@ class CoinDCXFeed:
             self.ping_task=None
             if task and task is not asyncio.current_task(): task.cancel()
             log.warning("CoinDCX futures socket disconnected")
+        @self.sio.on("new-trade")
+        async def new_trade(message):
+            await self._handle_trade_message(message)
         @self.sio.on("candlestick")
         async def candlestick(message):
             items,channel=extract_candle_items(message)
@@ -121,7 +129,7 @@ class CoinDCXFeed:
         delay=candle["close_time"].timestamp()-time.time()
         if delay>0:
             if key not in self.close_tasks:
-                self.close_tasks[key]=asyncio.create_task(self._finalize_after_close(key,delay+0.05))
+                self.close_tasks[key]=asyncio.create_task(self._finalize_after_close(key,delay+1.0))
             return
         task=self.close_tasks.pop(key,None)
         if task and task is not asyncio.current_task():
@@ -150,9 +158,34 @@ class CoinDCXFeed:
             cutoff=candle["open_time"]-timedelta(minutes=15)
             self.last_event={k:v for k,v in self.last_event.items()
                              if k[0]!=candle["symbol"] or datetime.fromisoformat(k[1])>=cutoff}
+        candle["taker_delta"]=self.trade_delta.pop(key,None)
         await self.on_closed_candle(candle)
+        cutoff=candle["open_time"]-timedelta(minutes=15)
+        self.trade_delta={k:v for k,v in self.trade_delta.items()
+                          if k[0]!=candle["symbol"] or datetime.fromisoformat(k[1])>=cutoff}
         self.last_event[key]=fingerprint
         self.last_event_at[candle["symbol"]]=time.time()
+    async def _handle_trade_message(self,message):
+        payload=message.get("data",message) if isinstance(message,dict) else message
+        items=payload if isinstance(payload,list) else [payload]
+        for item in items:
+            if not isinstance(item,dict): continue
+            symbol=str(item.get("s") or item.get("pair") or "").upper()
+            if symbol not in self.trade_symbols: continue
+            try:
+                quantity=float(item.get("q",item.get("quantity")))
+                raw_time=float(item.get("T",item.get("timestamp")))
+                timestamp=raw_time/1000 if raw_time>=10**12 else raw_time
+                if quantity<=0 or not pd.notna(quantity): continue
+                maker=item.get("m",item.get("is_maker"))
+                is_maker=(maker is True or str(maker).lower() in {"1","true","yes"})
+                signed=-quantity if is_maker else quantity
+                stamp=datetime.fromtimestamp(timestamp,tz=timezone.utc)
+                bucket=stamp.replace(minute=(stamp.minute//5)*5,second=0,microsecond=0)
+                key=(symbol,bucket.isoformat())
+                self.trade_delta[key]=self.trade_delta.get(key,0.0)+signed
+            except (TypeError,ValueError,OverflowError):
+                log.debug("Ignoring malformed CoinDCX futures trade event: %s",item)
     async def backfill(self,symbol: str,limit: int=500) -> pd.DataFrame:
         end=int(time.time())
         start=end-limit*300
@@ -203,4 +236,5 @@ class CoinDCXFeed:
             await asyncio.gather(*self.close_tasks.values(),return_exceptions=True)
         self.close_tasks.clear()
         self.pending_candles.clear()
+        self.trade_delta.clear()
         if self.sio.connected: await self.sio.disconnect()
