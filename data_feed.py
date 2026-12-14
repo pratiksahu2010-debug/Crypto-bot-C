@@ -1,5 +1,5 @@
 import asyncio, logging, time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import httpx
 import pandas as pd
 import socketio
@@ -115,10 +115,10 @@ class CoinDCXFeed:
         if time.time()-close_ts>settings.max_candle_age_seconds: return
         fingerprint=(candle["open"],candle["high"],candle["low"],candle["close"],candle["volume"])
         if key in self.last_event: return
-        if len(self.last_event)>5000:
-            cutoff=candle["open_time"].timestamp()-2*86400
+        if len(self.last_event)>1000:
+            cutoff=candle["open_time"]-timedelta(minutes=15)
             self.last_event={k:v for k,v in self.last_event.items()
-                             if datetime.fromisoformat(k[1]).timestamp()>=cutoff}
+                             if k[0]!=candle["symbol"] or datetime.fromisoformat(k[1])>=cutoff}
         await self.on_closed_candle(candle)
         self.last_event[key]=fingerprint
         self.last_event_at[candle["symbol"]]=time.time()
