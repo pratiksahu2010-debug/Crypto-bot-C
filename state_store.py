@@ -14,6 +14,7 @@ class Store:
         self.memory_signals={}
         self.memory_queue={}
         self.memory_delivered=set()
+        self.open_signal_symbols=set()
         self.retry_after=0.0
     async def connect(self):
         await self.ensure_connected()
@@ -30,6 +31,9 @@ class Store:
                 await c.execute(open("schema.sql",encoding="utf-8").read())
             self.pool=pool
             await self._flush_memory()
+            async with self.pool.acquire() as c:
+                rows=await c.fetch("SELECT DISTINCT symbol FROM signals WHERE status='OPEN'")
+            self.open_signal_symbols={row["symbol"] for row in rows}
             self.retry_after=0.0
             log.info("Neon PostgreSQL connected")
             return True
@@ -80,6 +84,7 @@ class Store:
                           signal_id,r.engine,r.symbol,r.direction,r.candle_time,p.entry,p.stop_loss,p.target_1,p.target_2,r.score,p.time_stop_candles,r.reason,json.dumps(r.diagnostics,default=str))
                         if status.endswith(" 0"): return False
                         await c.execute("INSERT INTO alert_queue(signal_id,payload) VALUES($1,$2::jsonb) ON CONFLICT(signal_id) DO NOTHING",signal_id,json.dumps(payload))
+                self.open_signal_symbols.add(r.symbol)
                 return True
             except Exception as exc:
                 log.exception("Neon write failed; buffering signal in memory: %s",exc)
@@ -87,6 +92,7 @@ class Store:
                 self.retry_after=time.monotonic()+10.0
         if signal_id in self.memory_signals: return False
         self.memory_signals[signal_id]=record
+        self.open_signal_symbols.add(r.symbol)
         self.memory_queue[signal_id]={"payload":payload,"attempts":0,"next_attempt":0.0,"created_at":time.monotonic(),"delivered":False,"last_error":None}
         return True
     async def pending_alerts(self, limit: int):
@@ -229,17 +235,22 @@ class Store:
         return int(status.split()[-1])
 
     async def recover_history(self, symbol: str, frame):
+        if symbol not in self.open_signal_symbols: return
         if not await self.ensure_connected(): return
         async with self.pool.acquire() as c:
             first=await c.fetchval("SELECT MIN(COALESCE(last_processed_candle,candle_time)) FROM signals WHERE symbol=$1 AND status='OPEN'",symbol)
-        if first is None: return
+        if first is None:
+            self.open_signal_symbols.discard(symbol)
+            return
         frame_start=frame.open_time.iloc[0]
         frame_start=frame_start.to_pydatetime() if hasattr(frame_start,"to_pydatetime") else frame_start
         if first<frame_start:
             await self.mark_data_gap(symbol,frame_start)
             async with self.pool.acquire() as c:
                 first=await c.fetchval("SELECT MIN(COALESCE(last_processed_candle,candle_time)) FROM signals WHERE symbol=$1 AND status='OPEN'",symbol)
-            if first is None: return
+            if first is None:
+                self.open_signal_symbols.discard(symbol)
+                return
         previous=None
         for row in frame.itertuples(index=False):
             open_time=row.open_time.to_pydatetime() if hasattr(row.open_time,"to_pydatetime") else row.open_time
@@ -248,7 +259,9 @@ class Store:
                 async with self.pool.acquire() as c:
                     first=await c.fetchval("SELECT MIN(COALESCE(last_processed_candle,candle_time)) FROM signals WHERE symbol=$1 AND status='OPEN'",symbol)
             previous=open_time
-            if first is None: break
+            if first is None:
+                self.open_signal_symbols.discard(symbol)
+                break
             if open_time<=first: continue
             candle={"open_time":open_time,"high":float(row.high),"low":float(row.low),"close":float(row.close)}
             await self.process_candle(symbol,candle)
