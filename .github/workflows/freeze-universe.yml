@@ -39,7 +39,7 @@ jobs:
         run: |
           python scripts/freeze_universe.py --limit "$LIMIT" --min-volume-usdt "$MIN_VOLUME_USDT" --output universe.txt --report universe_liquidity.csv
       - name: Smoke-test CoinDCX REST and futures WebSocket
-        run: python scripts/smoke_coindcx.py --symbol B-BTC_USDT --timeout 30
+        run: PYTHONPATH=. python scripts/smoke_coindcx.py --symbol B-BTC_USDT --timeout 30
       - uses: actions/upload-artifact@v4
         with:
           name: frozen-usdt-perpetual-universe
