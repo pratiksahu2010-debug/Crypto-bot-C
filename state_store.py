@@ -231,18 +231,21 @@ class Store:
             return {"overall":{},"by_engine":[],"by_symbol":[],"database":"unavailable"}
         async with self.pool.acquire() as c:
             overall=await c.fetchrow("""SELECT COUNT(*) total,
-              COUNT(*) FILTER(WHERE status<>'OPEN') closed,
-              COUNT(*) FILTER(WHERE status<>'OPEN' AND net_return>0) wins,
-              AVG(net_return) FILTER(WHERE status<>'OPEN') expectancy,
-              SUM(net_return) FILTER(WHERE net_return>0) gains,
-              ABS(SUM(net_return) FILTER(WHERE net_return<0)) losses,
-              AVG(mfe_r) FILTER(WHERE status<>'OPEN') avg_mfe_r,
-              AVG(mae_r) FILTER(WHERE status<>'OPEN') avg_mae_r
+              COUNT(*) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP')) closed,
+              COUNT(*) FILTER(WHERE status='DATA_GAP') data_gap_unknown,
+              COUNT(*) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP') AND net_return>0) wins,
+              AVG(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP')) expectancy,
+              SUM(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP') AND net_return>0) gains,
+              ABS(SUM(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP') AND net_return<0)) losses,
+              AVG(mfe_r) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP')) avg_mfe_r,
+              AVG(mae_r) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP')) avg_mae_r
               FROM signals""")
-            by_engine=await c.fetch("""SELECT engine,COUNT(*) total,AVG(net_return) FILTER(WHERE status<>'OPEN') expectancy,
-              COUNT(*) FILTER(WHERE status<>'OPEN') closed FROM signals GROUP BY engine ORDER BY engine""")
-            by_symbol=await c.fetch("""SELECT symbol,COUNT(*) total,AVG(net_return) FILTER(WHERE status<>'OPEN') expectancy,
-              COUNT(*) FILTER(WHERE status<>'OPEN') closed FROM signals GROUP BY symbol ORDER BY symbol""")
+            by_engine=await c.fetch("""SELECT engine,COUNT(*) total,AVG(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP')) expectancy,
+              COUNT(*) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP')) closed,
+              COUNT(*) FILTER(WHERE status='DATA_GAP') data_gap_unknown FROM signals GROUP BY engine ORDER BY engine""")
+            by_symbol=await c.fetch("""SELECT symbol,COUNT(*) total,AVG(net_return) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP')) expectancy,
+              COUNT(*) FILTER(WHERE status NOT IN ('OPEN','DATA_GAP')) closed,
+              COUNT(*) FILTER(WHERE status='DATA_GAP') data_gap_unknown FROM signals GROUP BY symbol ORDER BY symbol""")
             data=dict(overall)
             data["win_rate"]=(data["wins"]/data["closed"]) if data["closed"] else 0.0
             data["profit_factor"]=(data["gains"]/data["losses"]) if data["losses"] else None
