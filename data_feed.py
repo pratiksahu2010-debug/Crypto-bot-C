@@ -157,10 +157,11 @@ class CoinDCXFeed:
         if time.time()-close_ts>settings.max_candle_age_seconds: return
         fingerprint=(candle["open"],candle["high"],candle["low"],candle["close"],candle["volume"])
         if key in self.last_event: return
-        if len(self.last_event)>1000:
-            cutoff=candle["open_time"]-timedelta(minutes=15)
-            self.last_event={k:v for k,v in self.last_event.items()
-                             if k[0]!=candle["symbol"] or datetime.fromisoformat(k[1])>=cutoff}
+        # Keep only a short deduplication horizon per symbol; do not let the
+        # global cache grow with the full 100-symbol universe over many days.
+        cutoff=candle["open_time"]-timedelta(minutes=15)
+        self.last_event={k:v for k,v in self.last_event.items()
+                         if k[0]!=candle["symbol"] or datetime.fromisoformat(k[1])>=cutoff}
         candle["taker_delta"]=self.trade_delta.pop(key,None)
         await self.on_closed_candle(candle)
         cutoff=candle["open_time"]-timedelta(minutes=15)
