@@ -1,4 +1,4 @@
-import asyncio, hashlib, logging, time
+import asyncio, hashlib, logging, math, time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from fastapi import FastAPI, Query, HTTPException
@@ -15,7 +15,7 @@ from universe import validate_universe
 logging.basicConfig(level=getattr(logging,settings.log_level.upper(),logging.INFO),
                     format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log=logging.getLogger("bot-c")
-runtime={"store":None,"telegram":None,"feed":None,"task":None,"queue_task":None,
+runtime={"store":None,"telegram":None,"feed":None,"task":None,"queue_task":None,"monitor_task":None,
          "frames":{},"symbols":[],"last_candle":{},"feed_error":None,"started":False}
 
 async def _dispatch_candle(candle):
@@ -82,6 +82,36 @@ async def _queue_worker():
             log.exception("Alert queue worker failed")
         await asyncio.sleep(settings.alert_retry_seconds)
 
+
+async def _feed_monitor():
+    alerted=False
+    await asyncio.sleep(60)
+    while True:
+        try:
+            feed=runtime.get("feed")
+            if settings.scan_enabled and feed:
+                now=time.time()
+                stale=set(runtime["symbols"])-set(runtime["last_candle"])
+                stale.update(k for k,v in runtime["last_candle"].items()
+                             if now-v.timestamp()>settings.max_candle_age_seconds)
+                threshold=max(1,math.ceil(len(runtime["symbols"])*min(1.0,max(0.01,settings.feed_stale_ratio))))
+                degraded=(not feed.sio.connected) or len(stale)>=threshold
+                if degraded and not alerted:
+                    sample=", ".join(sorted(stale)[:12]) or "not yet receiving completed candles"
+                    message=("⚠️ CoinDCX Bot C market feed degraded. "
+                             f"Socket connected: {feed.sio.connected}. "
+                             f"Stale/unavailable symbols: {len(stale)}/{len(runtime['symbols'])}. "
+                             f"Examples: {sample}. Scanner remains signal-only.")
+                    await runtime["telegram"].send_status(message)
+                    alerted=True
+                elif not degraded:
+                    alerted=False
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Feed health monitor could not send or evaluate a status alert")
+        await asyncio.sleep(30)
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     if settings.database_url:
@@ -116,9 +146,10 @@ async def lifespan(app: FastAPI):
         await asyncio.gather(*(load_history(symbol) for symbol in symbols))
         runtime["queue_task"]=asyncio.create_task(_queue_worker())
         runtime["task"]=asyncio.create_task(feed.run())
+        runtime["monitor_task"]=asyncio.create_task(_feed_monitor())
         runtime["started"]=True
     yield
-    for task_name in ("task","queue_task"):
+    for task_name in ("task","queue_task","monitor_task"):
         task=runtime.get(task_name)
         if task:
             task.cancel()
@@ -136,13 +167,22 @@ async def ping(): return Response(status_code=204)
 async def ping_head(): return Response(status_code=204)
 @app.get("/health")
 async def health():
-    return {"service":"bot-c-coindcx","status":"ok","scan_enabled":settings.scan_enabled,
+    now=time.time()
+    stale=set(runtime["symbols"])-set(runtime["last_candle"])
+    stale.update(k for k,v in runtime["last_candle"].items()
+                 if now-v.timestamp()>settings.max_candle_age_seconds)
+    feed_connected=bool(runtime["feed"] and runtime["feed"].sio.connected)
+    database_connected=bool(runtime["store"] and runtime["store"].pool)
+    threshold=max(1,math.ceil(len(runtime["symbols"])*min(1.0,max(0.01,settings.feed_stale_ratio))))
+    degraded=settings.scan_enabled and (not feed_connected or len(stale)>=threshold or not database_connected)
+    return {"service":"bot-c-coindcx","status":"degraded" if degraded else "ok","scan_enabled":settings.scan_enabled,
             "scanner_started":runtime["started"],"universe_size":len(runtime["symbols"]),
-            "symbols_with_history":len(runtime["frames"]),
-            "feed_connected":bool(runtime["feed"] and runtime["feed"].sio.connected),
+            "symbols_with_history":len(runtime["frames"]),"database_connected":database_connected,
+            "feed_connected":feed_connected,
+            "feed_last_connected_utc":runtime["feed"].last_connected_at.isoformat() if runtime["feed"] and runtime["feed"].last_connected_at else None,
             "last_candle_utc":{k:v.isoformat() for k,v in runtime["last_candle"].items()},
-            "stale_symbols":[k for k,v in runtime["last_candle"].items() if time.time()-v.timestamp()>settings.max_candle_age_seconds],
-            "feed_error":runtime["feed_error"]}
+            "stale_symbols":sorted(stale),
+            "feed_error":runtime["feed"].last_error if runtime["feed"] else runtime["feed_error"]}
 @app.get("/stats")
 async def stats():
     if runtime["store"] is None: raise HTTPException(status_code=503,detail="Database unavailable")
