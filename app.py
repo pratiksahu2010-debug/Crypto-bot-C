@@ -68,6 +68,7 @@ async def _dispatch_candle(candle):
         except Exception as exc:
             log.warning("Outcome update deferred because Neon is unavailable: %s",exc)
             runtime["store"].pool=None
+            runtime["store"].retry_after=time.monotonic()+10.0
         results=evaluate_symbol(symbol,frame)
         for result in results:
             if result.direction is None or result.plan is None: continue
