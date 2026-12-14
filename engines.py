@@ -64,7 +64,8 @@ def _optional_confirmations(df: pd.DataFrame, idx: int, direction: str, cache: d
         if pd.notna(current) and pd.notna(previous):
             current=float(current); previous=float(previous)
             flip=(previous<0<current) if direction=="LONG" else (previous>0>current)
-            diagnostics.update({"taker_delta_flip":bool(flip),"taker_delta":current,"previous_taker_delta":previous})
+            diagnostics.update({"taker_delta_flip":bool(flip),"taker_delta":current,
+                "previous_taker_delta":previous,"taker_delta_method":"tick_rule_volume_proxy"})
             if flip: components["taker_delta_flip"]=settings.supporting_evidence_points
     if "hourly_levels" not in cache:
         cache["hourly_levels"]=_completed_hourly_levels(df,idx)
