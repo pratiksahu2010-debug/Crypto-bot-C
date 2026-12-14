@@ -25,11 +25,18 @@ def _result(engine, symbol, direction, row, reason, plan, score_components=None,
     diagnostics.update(diag)
     return EngineResult(engine, symbol, direction, row.open_time, reason, score, plan, diagnostics)
 
-def _vwap_ema_confirmation(row, direction: str) -> bool:
-    vwap=row.get("vwap_utc",np.nan); ema9=row.get("ema9",np.nan)
+def _vwap_ema_confirmation(df, idx: int, direction: str) -> bool:
+    if idx<1: return False
+    row=df.iloc[idx]; prev=df.iloc[idx-1]
+    vwap_now=row.get("vwap_utc",np.nan); vwap_prev=prev.get("vwap_utc",np.nan)
+    ema_now=row.get("ema9",np.nan); ema_prev=prev.get("ema9",np.nan)
     if direction=="SHORT":
-        return (np.isfinite(vwap) and row.close<vwap) or (np.isfinite(ema9) and row.close<ema9)
-    return (np.isfinite(vwap) and row.close>vwap) or (np.isfinite(ema9) and row.close>ema9)
+        vwap_cross=np.isfinite(vwap_now) and np.isfinite(vwap_prev) and row.close<vwap_now and prev.close>=vwap_prev
+        ema_cross=np.isfinite(ema_now) and np.isfinite(ema_prev) and row.close<ema_now and prev.close>=ema_prev
+    else:
+        vwap_cross=np.isfinite(vwap_now) and np.isfinite(vwap_prev) and row.close>vwap_now and prev.close<=vwap_prev
+        ema_cross=np.isfinite(ema_now) and np.isfinite(ema_prev) and row.close>ema_now and prev.close<=ema_prev
+    return bool(vwap_cross or ema_cross)
 
 def _levels(df: pd.DataFrame, idx: int) -> dict[str, tuple[float, float, float]]:
     prior = df.iloc[:idx].copy()
@@ -111,7 +118,7 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
             components={"mandatory_sweep_reclaim":settings.engine_setup_base_score}
             if sweep_rvol is not None and sweep_rvol>=settings.rvol_support_threshold:
                 components["sweep_candle_rvol"]=settings.supporting_evidence_points
-            if _vwap_ema_confirmation(row,direction):
+            if _vwap_ema_confirmation(df,i,direction):
                 components["vwap_or_ema9_confirmation"]=settings.supporting_evidence_points
             out.append(_result("C1",symbol,direction,row,f"{name} sweep and reclaim within {settings.c1_reclaim_bars} completed candles",plan,score_components=components,
                 level=level,sweep_bar=first,reclaim_bars=i-first+1,wick_ratio=float((min(df.open.iloc[first],df.close.iloc[first])-df.low.iloc[first] if direction=="LONG" else df.high.iloc[first]-max(df.open.iloc[first],df.close.iloc[first])))/max(float(df.high.iloc[first]-df.low.iloc[first]),1e-12),rvol=sweep_rvol,reclaim_rvol=float(row.rvol) if np.isfinite(row.rvol) else None))
