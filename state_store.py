@@ -110,7 +110,7 @@ class Store:
     async def stats(self):
         async with self.pool.acquire() as c:
             overall=await c.fetchrow("""SELECT COUNT(*) total,
-              COUNT(*) FILTER(WHERE status IN ('T2','T1_BE') AND net_return>0) wins,
+              COUNT(*) FILTER(WHERE status<>'OPEN' AND net_return>0) wins,
               AVG(net_return) FILTER(WHERE status<>'OPEN') expectancy,
               SUM(net_return) FILTER(WHERE net_return>0) gains,
               ABS(SUM(net_return) FILTER(WHERE net_return<0)) losses
