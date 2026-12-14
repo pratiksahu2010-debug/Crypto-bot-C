@@ -54,11 +54,13 @@ async def build(limit: int, minimum: float):
             if not isinstance(item,dict): continue
             try:
                 volume=float(item.get("v",0)); last=float(item.get("ls",0))
-                notional_proxy=volume*last
+                reported_volume_usdt=volume
             except (TypeError,ValueError):
                 continue
-            if volume>0 and last>0 and notional_proxy>=minimum:
-                candidates.append((pair,notional_proxy,volume,last))
+            # CoinDCX's futures UI labels this 24h ticker volume in USDT.
+            # The API's v field is already the quote-volume figure; do not multiply by price.
+            if reported_volume_usdt>0 and last>0 and reported_volume_usdt>=minimum:
+                candidates.append((pair,reported_volume_usdt,volume,last))
         eligible=await asyncio.gather(*(valid_perpetual(x[0]) for x in candidates))
         candidates=[row for row,ok in zip(candidates,eligible) if ok]
     candidates.sort(key=lambda x:x[1],reverse=True)
@@ -67,16 +69,16 @@ async def build(limit: int, minimum: float):
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--limit",type=int,default=100)
-    parser.add_argument("--min-volume-notional-usdt",type=float,default=1_000_000.0)
+    parser.add_argument("--min-volume-usdt","--min-volume-notional-usdt",dest="min_volume_usdt",type=float,default=1_000_000.0)
     parser.add_argument("--output",default="universe.txt")
     parser.add_argument("--report",default="universe_liquidity.csv")
     args=parser.parse_args()
     if not 1<=args.limit<=100: raise SystemExit("--limit must be between 1 and 100")
-    rows=asyncio.run(build(args.limit,args.min_volume_notional_usdt))
-    if not rows: raise SystemExit("No eligible active USDT perpetuals passed the liquidity floor; refusing to create an empty or padded universe")
+    rows=asyncio.run(build(args.limit,args.min_volume_usdt))
+    if not rows: raise SystemExit("No eligible active USDT perpetuals passed the reported 24h USDT volume floor; refusing to create an empty or padded universe")
     Path(args.output).write_text("# Frozen active USDT perpetual pairs. Generated once; never auto-refresh.\n"+"\n".join(x[0] for x in rows)+"\n",encoding="utf-8")
     with open(args.report,"w",newline="",encoding="utf-8") as f:
-        w=csv.writer(f); w.writerow(["pair","reported_volume_notional_proxy_usdt","reported_volume","last_price"]); w.writerows(rows)
+        w=csv.writer(f); w.writerow(["pair","reported_24h_volume_usdt","api_v_volume_field","last_price"]); w.writerows(rows)
     print(f"Frozen {len(rows)} active USDT perpetuals to {args.output}; audit report: {args.report}")
     if len(rows)<args.limit: print(f"Only {len(rows)} instruments passed; no padding was performed.")
 
