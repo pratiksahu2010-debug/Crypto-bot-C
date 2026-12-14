@@ -172,7 +172,7 @@ class Store:
                 self.pool=None
                 self.retry_after=time.monotonic()+10.0
     async def save_feedback(self, signal_id: str, value: str):
-        if not await self.ensure_connected(): return None
+        if not await self.ensure_connected(): raise RuntimeError("Neon database unavailable; feedback was not saved")
         async with self.pool.acquire() as c:
             row=await c.fetchrow("SELECT engine,symbol,direction FROM signals WHERE signal_id=$1",signal_id)
             if not row: return None
