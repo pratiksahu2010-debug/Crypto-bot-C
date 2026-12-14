@@ -130,15 +130,13 @@ def patch_prepared(monkeypatch):
 def test_c1_key_level_sweep_reclaim_long_and_short(monkeypatch):
     patch_prepared(monkeypatch)
     for direction in ("LONG","SHORT"):
-        df=indicated_frame(100,"2025-01-01T00:00:00Z")
+        df=indicated_frame(300,"2025-01-01T20:00:00Z")
         df.loc[10,"high"]=105.0
         df.loc[11,"low"]=85.0
-        # Start a new UTC day so PDH/PDL are available.
-        df.loc[80:,"open_time"]=pd.date_range("2025-01-02T00:00:00Z",periods=20,freq="5min")
         if direction=="SHORT":
-            df.loc[99,["open","high","low","close"]]=[100.0,106.0,103.0,104.0]
+            df.loc[299,["open","high","low","close"]]=[100.0,106.0,103.0,104.0]
         else:
-            df.loc[99,["open","high","low","close"]]=[86.0,87.0,84.0,86.0]
+            df.loc[299,["open","high","low","close"]]=[86.0,87.0,84.0,86.0]
         results=__import__("engines").evaluate_symbol("B-TEST_USDT",df)
         assert any(x.engine=="C1" and x.direction==direction for x in results)
 
@@ -174,3 +172,11 @@ def test_c3_false_breakout_reentry_long_and_short_excludes_breakout_bar_from_ran
             df.loc[99,["open","high","low","close"]]=[90.5,92.0,90.2,91.0]
         results=__import__("engines").evaluate_symbol("B-TEST_USDT",df)
         assert any(x.engine=="C3" and x.direction==direction for x in results)
+
+def test_recent_missing_5m_interval_blocks_evaluation(monkeypatch,caplog):
+    patch_prepared(monkeypatch)
+    df=indicated_frame()
+    df=df.drop(index=90).reset_index(drop=True)
+    results=__import__("engines").evaluate_symbol("B-TEST_USDT",df)
+    assert results==[]
+    assert "not evaluated" in caplog.text
