@@ -1,5 +1,8 @@
+import logging
 import numpy as np
 import pandas as pd
+
+log=logging.getLogger(__name__)
 
 REQUIRED = {"open_time", "open", "high", "low", "close", "volume"}
 
@@ -7,6 +10,9 @@ def validate_frame(df: pd.DataFrame) -> pd.DataFrame:
     missing = REQUIRED - set(df.columns)
     if missing:
         raise ValueError(f"missing candle columns: {sorted(missing)}")
+    duplicate_count=int(df.open_time.duplicated(keep="last").sum())
+    if duplicate_count:
+        log.warning("Dropped %s duplicate candle timestamps",duplicate_count)
     out = df.copy().sort_values("open_time").drop_duplicates("open_time", keep="last")
     for c in ("open", "high", "low", "close", "volume"):
         out[c] = pd.to_numeric(out[c], errors="coerce")
@@ -17,7 +23,21 @@ def validate_frame(df: pd.DataFrame) -> pd.DataFrame:
         raise ValueError("invalid candle high")
     if (out.low > out[["open", "close", "high"]].min(axis=1)).any():
         raise ValueError("invalid candle low")
-    return out.reset_index(drop=True)
+    out=out.reset_index(drop=True)
+    if len(out)>1:
+        gaps=(pd.to_datetime(out.open_time,utc=True).diff()>pd.Timedelta(minutes=5)).sum()
+        if gaps:
+            log.warning("Candle history contains %s missing 5-minute intervals",int(gaps))
+    return out
+
+def recent_gap_reason(df: pd.DataFrame, lookback: int = 80) -> str | None:
+    if len(df)<2: return "insufficient candle history"
+    times=pd.to_datetime(df.open_time,utc=True).iloc[-lookback:]
+    deltas=times.diff().dropna()
+    bad=deltas[deltas!=pd.Timedelta(minutes=5)]
+    if bad.empty: return None
+    idx=bad.index[0]
+    return f"non-contiguous 5-minute history near {times.loc[idx].isoformat()} (gap={bad.iloc[0]})"
 
 def atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
     prev = df.close.shift(1)
