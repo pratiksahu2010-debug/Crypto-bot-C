@@ -209,7 +209,7 @@ class Store:
                                 net+=leg(t2,remaining); remaining=0; status="T2"; exit_price=t2
                             elif bars>=time_stop:
                                 net+=leg(close,remaining); remaining=0; status="TIME"; exit_price=close
-                        elif bars>=8:
+                        elif bars>=time_stop:
                             net+=leg(close,remaining); remaining=0; status="TIME"; exit_price=close
                     else:
                         be_hit=(low<=current_stop) if direction=="LONG" else (high>=current_stop)
@@ -217,7 +217,7 @@ class Store:
                             net+=leg(current_stop,remaining); remaining=0; status="T1_BE"; exit_price=current_stop
                         elif second_target:
                             net+=leg(t2,remaining); remaining=0; status="T2"; exit_price=t2
-                        elif bars>=8:
+                        elif bars>=time_stop:
                             net+=leg(close,remaining); remaining=0; status="TIME"; exit_price=close
                     closed=status!="OPEN"
                     await c.execute("""UPDATE signals SET mfe_r=$2,mae_r=$3,bars_held=$4,t1_hit=$5,
