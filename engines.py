@@ -213,7 +213,8 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
         price_col="pivot_high_price" if direction=="SHORT" else "pivot_low_price"
         price_a,price_b=float(df[price_col].iloc[a]),float(df[price_col].iloc[b])
         divergent=(price_b>price_a and rsi_b<=rsi_a-settings.c4_min_rsi_divergence and rsi_a>settings.c4_bearish_rsi_first_min) if direction=="SHORT" else (price_b<price_a and rsi_b>=rsi_a+settings.c4_min_rsi_divergence and rsi_a<settings.c4_bullish_rsi_first_max)
-        between=df.iloc[a+1:b]
+        # a/b are confirmation-candle indices; price pivot candles occurred three bars earlier.
+        between=df.iloc[max(0,a-2):max(0,b-3)]
         if not divergent or between.empty: continue
         structure=float(between.low.min() if direction=="SHORT" else between.high.max())
         shifted=(row.close<structure) if direction=="SHORT" else (row.close>structure)
