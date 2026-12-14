@@ -45,10 +45,10 @@ class Store:
         async with self.pool.acquire() as c:
             async with c.transaction():
                 for sid,p in list(self.memory_signals.items()):
-                    await c.execute("""INSERT INTO signals(signal_id,engine,symbol,direction,candle_time,entry,stop_loss,target_1,target_2,score,reason,diagnostics,current_stop)
-                      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$7)
+                    await c.execute("""INSERT INTO signals(signal_id,engine,symbol,direction,candle_time,entry,stop_loss,target_1,target_2,score,time_stop_candles,reason,diagnostics,current_stop)
+                      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$7)
                       ON CONFLICT(engine,symbol,direction,candle_time) DO NOTHING""",
-                      sid,p["engine"],p["symbol"],p["direction"],datetime.fromisoformat(p["candle_time"]),p["entry"],p["stop_loss"],p["target_1"],p["target_2"],p["score"],p["reason"],json.dumps(p.get("diagnostics",{}),default=str))
+                      sid,p["engine"],p["symbol"],p["direction"],datetime.fromisoformat(p["candle_time"]),p["entry"],p["stop_loss"],p["target_1"],p["target_2"],p["score"],p["time_stop_candles"],p["reason"],json.dumps(p.get("diagnostics",{}),default=str))
                 for sid,q in list(self.memory_queue.items()):
                     delivered_at="NOW()" if q["delivered"] or sid in self.memory_delivered else "NULL"
                     await c.execute(f"""INSERT INTO alert_queue(signal_id,payload,attempts,delivered_at,last_error)
@@ -68,16 +68,16 @@ class Store:
         payload={"signal_id":signal_id,"engine":r.engine,"symbol":r.symbol,"direction":r.direction,
                  "candle_time":r.candle_time.isoformat(),"entry":p.entry,"stop_loss":p.stop_loss,
                  "target_1":p.target_1,"target_2":p.target_2,"score":r.score,"reason":r.reason,
-                 "reward_risk_t1":p.reward_risk_t1}
+                 "reward_risk_t1":p.reward_risk_t1,"time_stop_candles":p.time_stop_candles}
         record={**payload,"diagnostics":r.diagnostics}
         if await self.ensure_connected():
             try:
                 async with self.pool.acquire() as c:
                     async with c.transaction():
-                        status=await c.execute("""INSERT INTO signals(signal_id,engine,symbol,direction,candle_time,entry,stop_loss,target_1,target_2,score,reason,diagnostics,current_stop)
-                          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$7)
+                        status=await c.execute("""INSERT INTO signals(signal_id,engine,symbol,direction,candle_time,entry,stop_loss,target_1,target_2,score,time_stop_candles,reason,diagnostics,current_stop)
+                          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$7)
                           ON CONFLICT(engine,symbol,direction,candle_time) DO NOTHING""",
-                          signal_id,r.engine,r.symbol,r.direction,r.candle_time,p.entry,p.stop_loss,p.target_1,p.target_2,r.score,r.reason,json.dumps(r.diagnostics,default=str))
+                          signal_id,r.engine,r.symbol,r.direction,r.candle_time,p.entry,p.stop_loss,p.target_1,p.target_2,r.score,p.time_stop_candles,r.reason,json.dumps(r.diagnostics,default=str))
                         if status.endswith(" 0"): return False
                         await c.execute("INSERT INTO alert_queue(signal_id,payload) VALUES($1,$2::jsonb) ON CONFLICT(signal_id) DO NOTHING",signal_id,json.dumps(payload))
                 return True
@@ -156,6 +156,7 @@ class Store:
                     direction=row["direction"]
                     entry=float(row["entry"]); stop=float(row["current_stop"] or row["stop_loss"])
                     t1=float(row["target_1"]); t2=float(row["target_2"])
+                    time_stop=int(row["time_stop_candles"] or settings.time_stop_candles)
                     remaining=float(row["remaining_fraction"]); net=float(row["net_return"])
                     risk=max(abs(entry-float(row["stop_loss"])),1e-12)
                     bars=int(row["bars_held"])+1
@@ -179,7 +180,7 @@ class Store:
                                 net+=leg(entry,remaining); remaining=0; status="T1_BE"; exit_price=entry
                             elif second_target:
                                 net+=leg(t2,remaining); remaining=0; status="T2"; exit_price=t2
-                            elif bars>=8:
+                            elif bars>=time_stop:
                                 net+=leg(close,remaining); remaining=0; status="TIME"; exit_price=close
                         elif bars>=8:
                             net+=leg(close,remaining); remaining=0; status="TIME"; exit_price=close
