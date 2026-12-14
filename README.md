@@ -32,6 +32,8 @@ Install dependencies, then run once:
 python scripts/freeze_universe.py --limit 100 --min-volume-notional-usdt 1000000 --output universe.txt
 ```
 
+You can run the same one-time generator locally or from GitHub Actions: open **Actions → Freeze CoinDCX USDT perpetual universe → Run workflow**. Download the `frozen-usdt-perpetual-universe` artifact and commit its reviewed `universe.txt` into this repository. The workflow is manual only; it does not refresh the list on a schedule.
+
 The freezer:
 1. Reads the active USDT futures list.
 2. Uses CoinDCX's 24-hour base-asset volume `v` multiplied by last price `ls` as an estimated notional-turnover proxy.
