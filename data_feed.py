@@ -1,0 +1,73 @@
+import asyncio, logging, time
+from datetime import datetime, timezone
+import httpx
+import pandas as pd
+import socketio
+from config import settings
+
+log=logging.getLogger(__name__)
+REST_CANDLES="https://public.coindcx.com/market_data/candlesticks"
+WS_URL="wss://stream.coindcx.com"
+
+class CoinDCXFeed:
+    def __init__(self, symbols, on_closed_candle):
+        self.symbols=symbols
+        self.on_closed_candle=on_closed_candle
+        self.sio=socketio.AsyncClient(reconnection=True,reconnection_attempts=0,reconnection_delay=1,reconnection_delay_max=30)
+        self.last_event={}
+        self._register()
+    def _register(self):
+        @self.sio.event
+        async def connect():
+            log.info("CoinDCX futures socket connected")
+            for symbol in self.symbols:
+                await self.sio.emit("join",{"channelName":f"{symbol}_5m-futures"})
+        @self.sio.event
+        async def disconnect():
+            log.warning("CoinDCX futures socket disconnected")
+        @self.sio.on("candlestick")
+        async def candlestick(message):
+            data=message.get("data",message) if isinstance(message,dict) else {}
+            try:
+                symbol=str(data.get("pair") or data.get("channel","").split("_5m")[0]).upper()
+                if symbol not in self.symbols: return
+                open_ms=int(data.get("open_time") or data.get("time") or data.get("t"))
+                close_ms=int(data.get("close_time") or (open_ms+300000-1))
+                # CoinDCX payloads may express open_time in seconds or milliseconds.
+                if open_ms<10**12: open_ms*=1000
+                if close_ms<10**12: close_ms*=1000
+                close_dt=datetime.fromtimestamp(close_ms/1000,tz=timezone.utc)
+                if close_dt.timestamp()>time.time()+2: return
+                if time.time()-close_dt.timestamp()>settings.max_candle_age_seconds: return
+                candle={"symbol":symbol,"open_time":datetime.fromtimestamp(open_ms/1000,tz=timezone.utc),
+                        "close_time":close_dt,"open":float(data["open"]),"high":float(data["high"]),
+                        "low":float(data["low"]),"close":float(data["close"]),"volume":float(data["volume"])}
+                key=(symbol,candle["open_time"].isoformat())
+                if self.last_event.get(key)==candle["close"]: return
+                self.last_event[key]=candle["close"]
+                await self.on_closed_candle(candle)
+            except Exception:
+                log.exception("Rejected malformed/stale CoinDCX candle payload")
+    async def backfill(self,symbol: str,limit: int=500) -> pd.DataFrame:
+        end=int(time.time())
+        start=end-limit*300
+        params={"pair":symbol,"from":start,"to":end,"resolution":"5","pcode":"f"}
+        async with httpx.AsyncClient(timeout=25) as client:
+            r=await client.get(REST_CANDLES,params=params)
+            r.raise_for_status()
+            data=r.json()
+        rows=data if isinstance(data,list) else data.get("data",[])
+        frame=pd.DataFrame(rows)
+        if frame.empty: return frame
+        # Normalize official API field names and remove the still-forming candle.
+        frame=frame.rename(columns={"time":"open_time","open_time":"open_time"})
+        frame["open_time"]=pd.to_datetime(frame["open_time"],unit="ms",utc=True,errors="coerce")
+        frame=frame.dropna(subset=["open_time"])
+        now=pd.Timestamp.now(tz="UTC")
+        frame=frame[frame.open_time+pd.Timedelta(minutes=5)<=now]
+        return frame[["open_time","open","high","low","close","volume"]].tail(limit).reset_index(drop=True)
+    async def run(self):
+        await self.sio.connect(WS_URL,transports=["websocket"])
+        await self.sio.wait()
+    async def close(self):
+        if self.sio.connected: await self.sio.disconnect()
