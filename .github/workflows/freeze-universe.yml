@@ -13,8 +13,8 @@ on:
         required: true
         type: number
         default: 100
-      min_volume_notional_usdt:
-        description: Minimum 24h volume-times-last-price estimate in USDT
+      min_volume_usdt:
+        description: Minimum reported 24h futures volume in USDT
         required: true
         type: string
         default: "1000000"
@@ -34,9 +34,9 @@ jobs:
       - name: Generate and validate fixed universe
         env:
           LIMIT: ${{ inputs.limit || 100 }}
-          MIN_NOTIONAL: ${{ inputs.min_volume_notional_usdt || '1000000' }}
+          MIN_VOLUME_USDT: ${{ inputs.min_volume_usdt || '1000000' }}
         run: |
-          python scripts/freeze_universe.py --limit "$LIMIT" --min-volume-notional-usdt "$MIN_NOTIONAL" --output universe.txt --report universe_liquidity.csv
+          python scripts/freeze_universe.py --limit "$LIMIT" --min-volume-usdt "$MIN_VOLUME_USDT" --output universe.txt --report universe_liquidity.csv
       - uses: actions/upload-artifact@v4
         with:
           name: frozen-usdt-perpetual-universe
