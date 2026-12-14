@@ -194,3 +194,15 @@ def test_strong_trend_veto_requires_adx_and_widening_di_spread():
     assert _strong_trend_veto(df,99,"SHORT")  # Widening prevailing bullish DI, no exhaustion.
     df.loc[99,"rsi14"]=65.0
     assert not _strong_trend_veto(df,99,"SHORT")  # RSI exhaustion cancels the veto.
+
+def test_c2_does_not_count_a_sweep_that_precedes_second_pivot_confirmation(monkeypatch):
+    patch_prepared(monkeypatch)
+    df=indicated_frame()
+    df.loc[50,"low"]=95.0
+    df.loc[70,"pivot_high"]=True; df.loc[70,"pivot_high_price"]=100.0
+    df.loc[98,"pivot_high"]=True; df.loc[98,"pivot_high_price"]=100.3
+    df.loc[97,"high"]=100.29  # Sweeps the average level before the second pivot is confirmed.
+    df.loc[98,"high"]=100.0
+    df.loc[99,["open","high","low","close"]]=[99.8,100.0,99.5,99.5]
+    results=__import__("engines").evaluate_symbol("B-TEST_USDT",df)
+    assert not any(x.engine=="C2" and x.direction=="SHORT" for x in results)
