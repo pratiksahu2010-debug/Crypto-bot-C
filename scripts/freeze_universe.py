@@ -1,5 +1,5 @@
 """One-time universe freezer; not invoked by the running service.
-The branch workflow commits the frozen list only on an explicit source/workflow change.
+The branch workflow serializes generation and commits the frozen list on an explicit source/workflow change.
 """
 import argparse, asyncio, csv
 from pathlib import Path
