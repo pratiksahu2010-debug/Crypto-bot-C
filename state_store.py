@@ -25,7 +25,7 @@ class Store:
         self.retry_after=now+10.0
         pool=None
         try:
-            pool=await asyncpg.create_pool(self.dsn,min_size=1,max_size=4,command_timeout=15,ssl="require")
+            pool=await asyncpg.create_pool(self.dsn,min_size=0,max_size=3,max_inactive_connection_lifetime=30,command_timeout=15,ssl="require")
             async with pool.acquire() as c:
                 await c.execute(open("schema.sql",encoding="utf-8").read())
             self.pool=pool
