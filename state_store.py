@@ -151,8 +151,8 @@ class Store:
             try:
                 async with self.pool.acquire() as c:
                     await c.execute("""UPDATE alert_queue SET attempts=attempts+1,last_error=$2,
-                      next_attempt_at=NOW()+LEAST(INTERVAL '15 minutes', INTERVAL '10 seconds' * power(2,LEAST(attempts,6)))
-                      WHERE id=$1""",int(queue_id),error[:1000])
+                      next_attempt_at=NOW()+(LEAST(900,$3 * power(2,LEAST(attempts,6))) * INTERVAL '1 second')
+                      WHERE id=$1""",int(queue_id),error[:1000],settings.alert_retry_seconds)
             except Exception as exc:
                 log.warning("Could not persist retry schedule: %s",exc)
                 self.pool=None
