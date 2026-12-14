@@ -33,9 +33,11 @@ async def validate_universe() -> list[str]:
                 r.raise_for_status()
                 payload=r.json()
                 info=payload
-                for key in ("instrument","data"):
-                    if isinstance(info,dict) and isinstance(info.get(key),dict):
-                        info=info[key]
+                while isinstance(info,dict):
+                    nested=next((info[key] for key in ("instrument","data")
+                                 if isinstance(info.get(key),dict)),None)
+                    if nested is None: break
+                    info=nested
                 return (info.get("status")=="active" and info.get("kind")=="perpetual"
                         and info.get("margin_currency_short_name")=="USDT"
                         and info.get("exit_only") is False and info.get("pair")==pair)
