@@ -69,7 +69,18 @@ class CoinDCXFeed:
         frame=frame[frame.open_time+pd.Timedelta(minutes=5)<=now]
         return frame[["open_time","open","high","low","close","volume"]].tail(limit).reset_index(drop=True)
     async def run(self):
-        await self.sio.connect(WS_URL,transports=["websocket"])
-        await self.sio.wait()
+        delay=1
+        while True:
+            try:
+                if not self.sio.connected:
+                    await self.sio.connect(WS_URL,transports=["websocket"],wait_timeout=20)
+                await self.sio.wait()
+                delay=1
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("CoinDCX socket connection failed; retrying in %ss",delay)
+                await asyncio.sleep(delay)
+                delay=min(delay*2,30)
     async def close(self):
         if self.sio.connected: await self.sio.disconnect()
