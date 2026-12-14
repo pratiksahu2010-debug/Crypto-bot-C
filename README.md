@@ -67,6 +67,16 @@ uvicorn app:app --host 0.0.0.0 --port 10000
 
 Use the included `render.yaml` as a Blueprint. Set the environment variables in the Render dashboard. Keep `SCAN_ENABLED=false` until the universe, credentials, WebSocket feed and database are verified. Then enable scanning for shadow/alert-only operation. `GET /ping` and `HEAD /ping` return an empty 204 response. `/health` reports scanner, database, socket and stale-symbol state; the feed watchdog sends one Telegram status alert per degraded-feed episode and rearms after recovery.
 
+## Chronological walk-forward report
+
+Prepare a CSV containing `open_time,open,high,low,close,volume` for one symbol, then run:
+
+```bash
+python scripts/walk_forward.py --csv BTCUSDT_5m.csv --symbol B-BTC_USDT --train-fraction 0.70 --output btc_walk_forward.json
+```
+
+This retains the training candles as indicator warmup, classifies trades by signal timestamp, and reports train and out-of-sample metrics overall, by engine and by direction. It is a validation report, not an optimizer. The live `/report` endpoint shows the per-engine 100-closed-signal gate; it never auto-tunes or applies settings. Any proposed change still needs out-of-sample evidence and explicit approval.
+
 ## Tests
 
 ```bash
