@@ -54,13 +54,14 @@ async def build(limit: int, minimum: float):
             if not isinstance(item,dict): continue
             try:
                 volume=float(item.get("v",0)); last=float(item.get("ls",0))
-                # API documents v as 24h volume but does not guarantee quote-denominated units.
-                # Convert using last price as an estimated USDT notional turnover proxy.
-                estimated_notional_usdt=volume*last
+                # Rank on CoinDCX's exchange-reported 24h volume field directly.
+                # Its unit is not stated in the public ticker schema; do not multiply by price
+                # or claim that this is USDT quote turnover.
+                reported_volume_field=volume
             except (TypeError,ValueError):
                 continue
-            if volume>0 and last>0 and estimated_notional_usdt>=minimum:
-                candidates.append((pair,estimated_notional_usdt,volume,last))
+            if reported_volume_field>0 and last>0 and reported_volume_field>=minimum:
+                candidates.append((pair,reported_volume_field,volume,last))
         eligible=await asyncio.gather(*(valid_perpetual(x[0]) for x in candidates))
         candidates=[row for row,ok in zip(candidates,eligible) if ok]
     candidates.sort(key=lambda x:x[1],reverse=True)
@@ -69,16 +70,16 @@ async def build(limit: int, minimum: float):
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--limit",type=int,default=100)
-    parser.add_argument("--min-volume-notional-usdt","--min-volume-usdt",dest="min_volume_notional_usdt",type=float,default=1_000_000.0)
+    parser.add_argument("--min-volume-field","--min-volume-notional-usdt",dest="min_volume_field",type=float,default=1_000_000.0)
     parser.add_argument("--output",default="universe.txt")
     parser.add_argument("--report",default="universe_liquidity.csv")
     args=parser.parse_args()
     if not 1<=args.limit<=100: raise SystemExit("--limit must be between 1 and 100")
-    rows=asyncio.run(build(args.limit,args.min_volume_notional_usdt))
-    if not rows: raise SystemExit("No eligible active USDT perpetuals passed the estimated 24h USDT notional-turnover floor; refusing to create an empty or padded universe")
+    rows=asyncio.run(build(args.limit,args.min_volume_field))
+    if not rows: raise SystemExit("No eligible active USDT perpetuals passed the reported 24h volume-field floor; refusing to create an empty or padded universe")
     Path(args.output).write_text("# Frozen active USDT perpetual pairs. Generated once; never auto-refresh.\n"+"\n".join(x[0] for x in rows)+"\n",encoding="utf-8")
     with open(args.report,"w",newline="",encoding="utf-8") as f:
-        w=csv.writer(f); w.writerow(["pair","estimated_24h_notional_turnover_usdt","api_v_24h_volume_field","last_price"]); w.writerows(rows)
+        w=csv.writer(f); w.writerow(["pair","reported_24h_volume_field","api_v_24h_volume_field","last_price"]); w.writerows(rows)
     print(f"Frozen {len(rows)} active USDT perpetuals to {args.output}; audit report: {args.report}")
     if len(rows)<args.limit: print(f"Only {len(rows)} instruments passed; no padding was performed.")
 
