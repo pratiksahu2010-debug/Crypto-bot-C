@@ -12,6 +12,8 @@ def validate_frame(df: pd.DataFrame) -> pd.DataFrame:
         raise ValueError(f"missing candle columns: {sorted(missing)}")
     out=df.copy()
     out["open_time"]=pd.to_datetime(out["open_time"],utc=True,errors="coerce")
+    invalid_time=int(out.open_time.isna().sum())
+    if invalid_time: log.warning("Dropped %s candles with invalid timestamps",invalid_time)
     out=out.dropna(subset=["open_time"])
     duplicate_count=int(out.open_time.duplicated(keep="last").sum())
     if duplicate_count:
@@ -19,6 +21,8 @@ def validate_frame(df: pd.DataFrame) -> pd.DataFrame:
     out=out.sort_values("open_time").drop_duplicates("open_time",keep="last")
     for c in ("open", "high", "low", "close", "volume"):
         out[c] = pd.to_numeric(out[c], errors="coerce")
+    invalid_ohlcv=int(out[["open","high","low","close","volume"]].isna().any(axis=1).sum())
+    if invalid_ohlcv: log.warning("Dropped %s candles with malformed OHLCV values",invalid_ohlcv)
     out = out.dropna(subset=list(REQUIRED))
     if (out[["open", "high", "low", "close"]] <= 0).any().any() or (out["volume"] < 0).any():
         raise ValueError("invalid OHLCV values")
