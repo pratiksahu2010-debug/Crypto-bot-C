@@ -1,0 +1,36 @@
+name: CoinDCX REST and WebSocket smoke test
+
+on:
+  workflow_dispatch:
+    inputs:
+      symbol:
+        description: Active CoinDCX USDT perpetual instrument
+        required: true
+        type: string
+        default: B-BTC_USDT
+      timeout:
+        description: Optional live candle observation window in seconds
+        required: true
+        type: number
+        default: 30
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: develop/bot-c-production
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      - name: Verify public REST history and futures Socket.IO connection
+        env:
+          SYMBOL: ${{ inputs.symbol }}
+          TIMEOUT: ${{ inputs.timeout }}
+        run: PYTHONPATH=. python scripts/smoke_coindcx.py --symbol "$SYMBOL" --timeout "$TIMEOUT"
