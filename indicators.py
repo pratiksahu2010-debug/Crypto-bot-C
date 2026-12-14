@@ -56,25 +56,31 @@ def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
     day = pd.to_datetime(out.open_time, utc=True).dt.floor("D")
     pv = typical * out.volume
     out["vwap_utc"] = pv.groupby(day).cumsum() / out.volume.groupby(day).cumsum().replace(0, np.nan)
-    # Confirmed pivots are marked only after all three right-hand candles exist.
-    out["pivot_high"] = False
-    out["pivot_low"] = False
-    out["rsi_pivot_high"] = False
-    out["rsi_pivot_low"] = False
-    for i in range(3, len(out)-3):
-        hi = out.high.iloc[i]
-        lo = out.low.iloc[i]
-        if hi > out.high.iloc[i-3:i].max() and hi >= out.high.iloc[i+1:i+4].max():
-            out.loc[out.index[i], "pivot_high"] = True
-        if lo < out.low.iloc[i-3:i].min() and lo <= out.low.iloc[i+1:i+4].min():
-            out.loc[out.index[i], "pivot_low"] = True
-        rv = out.rsi14.iloc[i]
-        left_rsi=out.rsi14.iloc[i-3:i]
-        right_rsi=out.rsi14.iloc[i+1:i+4]
+    # A pivot event is timestamped on its confirmation candle (third right-hand bar),
+    # not retroactively on the pivot candle. This keeps every prefix causal in backtests.
+    for name in ("pivot_high", "pivot_low", "rsi_pivot_high", "rsi_pivot_low"):
+        out[name] = False
+    for name in ("pivot_high_price", "pivot_low_price", "rsi_pivot_high_value", "rsi_pivot_low_value"):
+        out[name] = np.nan
+    for pivot_idx in range(3, len(out)-3):
+        confirm_idx = pivot_idx + 3
+        hi = out.high.iloc[pivot_idx]
+        lo = out.low.iloc[pivot_idx]
+        if hi > out.high.iloc[pivot_idx-3:pivot_idx].max() and hi >= out.high.iloc[pivot_idx+1:pivot_idx+4].max():
+            out.loc[out.index[confirm_idx], "pivot_high"] = True
+            out.loc[out.index[confirm_idx], "pivot_high_price"] = float(hi)
+        if lo < out.low.iloc[pivot_idx-3:pivot_idx].min() and lo <= out.low.iloc[pivot_idx+1:pivot_idx+4].min():
+            out.loc[out.index[confirm_idx], "pivot_low"] = True
+            out.loc[out.index[confirm_idx], "pivot_low_price"] = float(lo)
+        rv = out.rsi14.iloc[pivot_idx]
+        left_rsi=out.rsi14.iloc[pivot_idx-3:pivot_idx]
+        right_rsi=out.rsi14.iloc[pivot_idx+1:pivot_idx+4]
         if np.isfinite(rv) and rv > left_rsi.max() and rv >= right_rsi.max():
-            out.loc[out.index[i], "rsi_pivot_high"] = True
+            out.loc[out.index[confirm_idx], "rsi_pivot_high"] = True
+            out.loc[out.index[confirm_idx], "rsi_pivot_high_value"] = float(rv)
         if np.isfinite(rv) and rv < left_rsi.min() and rv <= right_rsi.min():
-            out.loc[out.index[i], "rsi_pivot_low"] = True
+            out.loc[out.index[confirm_idx], "rsi_pivot_low"] = True
+            out.loc[out.index[confirm_idx], "rsi_pivot_low_value"] = float(rv)
     return out
 
 def same_time_slot_rvol(df: pd.DataFrame, lookback_days: int = 10) -> pd.Series:
@@ -82,10 +88,7 @@ def same_time_slot_rvol(df: pd.DataFrame, lookback_days: int = 10) -> pd.Series:
     slot = times.dt.strftime("%H:%M")
     dates = times.dt.strftime("%Y-%m-%d")
     frame = pd.DataFrame({"volume": df.volume, "slot": slot, "date": dates})
-    result = pd.Series(np.nan, index=df.index, dtype=float)
-    for i in range(len(frame)):
-        prior = frame.iloc[:i]
-        sample = prior[(prior.slot == slot.iloc[i])].tail(lookback_days).volume
-        if len(sample) >= 3 and sample.mean() > 0:
-            result.iloc[i] = frame.volume.iloc[i] / sample.mean()
-    return result
+    baseline = frame.groupby("slot", sort=False)["volume"].transform(
+        lambda values: values.shift(1).rolling(lookback_days, min_periods=3).mean()
+    )
+    return frame["volume"] / baseline.replace(0, np.nan)
