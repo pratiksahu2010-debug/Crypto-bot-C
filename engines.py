@@ -25,6 +25,12 @@ def _result(engine, symbol, direction, row, reason, plan, score_components=None,
     diagnostics.update(diag)
     return EngineResult(engine, symbol, direction, row.open_time, reason, score, plan, diagnostics)
 
+def _vwap_ema_confirmation(row, direction: str) -> bool:
+    vwap=row.get("vwap_utc",np.nan); ema9=row.get("ema9",np.nan)
+    if direction=="SHORT":
+        return (np.isfinite(vwap) and row.close<vwap) or (np.isfinite(ema9) and row.close<ema9)
+    return (np.isfinite(vwap) and row.close>vwap) or (np.isfinite(ema9) and row.close>ema9)
+
 def _levels(df: pd.DataFrame, idx: int) -> dict[str, tuple[float, float, float]]:
     prior = df.iloc[:idx].copy()
     if prior.empty: return {}
@@ -99,6 +105,8 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
             components={"mandatory_sweep_reclaim":settings.engine_setup_base_score}
             if np.isfinite(row.rvol) and row.rvol>=settings.rvol_support_threshold:
                 components["same_time_slot_rvol"]=settings.supporting_evidence_points
+            if _vwap_ema_confirmation(row,direction):
+                components["vwap_or_ema9_confirmation"]=settings.supporting_evidence_points
             out.append(_result("C1",symbol,direction,row,f"{name} sweep and reclaim within {settings.c1_reclaim_bars} completed candles",plan,score_components=components,
                 level=level,sweep_bar=first,reclaim_bars=i-first+1,wick_ratio=float((min(df.open.iloc[first],df.close.iloc[first])-df.low.iloc[first] if direction=="LONG" else df.high.iloc[first]-max(df.open.iloc[first],df.close.iloc[first])))/max(float(df.high.iloc[first]-df.low.iloc[first]),1e-12),rvol=float(row.rvol) if np.isfinite(row.rvol) else None))
     # C2: confirmed equal pivots; sweep may occur on any of the last three completed bars.
@@ -140,6 +148,8 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
             components={"mandatory_equal_level_sweep_reclaim":settings.engine_setup_base_score}
             if np.isfinite(row.rvol) and row.rvol>=settings.rvol_support_threshold:
                 components["same_time_slot_rvol"]=settings.supporting_evidence_points
+            if _vwap_ema_confirmation(row,direction):
+                components["vwap_or_ema9_confirmation"]=settings.supporting_evidence_points
             out.append(_result("C2",symbol,direction,row,f"equal-pivot sweep and reclaim within {settings.c2_reclaim_bars} completed candles",plan,score_components=components,
                 level=level,pivots=[a,b],sweep_bar=int(sweep_time),overshoot_atr=overshoot/row.atr14))
     # C3: breakout close must be outside the 20 bars BEFORE the breakout candle.
@@ -198,8 +208,7 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
             extreme=float(after.low.min())
         plan=build_plan(direction,float(row.close),extreme,float(row.atr14),range_low,range_high)
         if plan:
-            vwap_value=row.get("vwap_utc",np.nan); ema9_value=row.get("ema9",np.nan)
-            vwap_confirm=((np.isfinite(vwap_value) and row.close<vwap_value) or (np.isfinite(ema9_value) and row.close<ema9_value)) if direction=="SHORT" else ((np.isfinite(vwap_value) and row.close>vwap_value) or (np.isfinite(ema9_value) and row.close>ema9_value))
+            vwap_confirm=_vwap_ema_confirmation(row,direction)
             components={"mandatory_divergence_structure_shift":settings.engine_setup_base_score}
             if vwap_confirm: components["vwap_or_ema9_confirmation"]=settings.supporting_evidence_points
             out.append(_result("C4",symbol,direction,row,"confirmed RSI divergence plus mandatory structure shift",plan,score_components=components,
