@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-import math
 import pandas as pd
 
 from engines import evaluate_prepared_symbol
