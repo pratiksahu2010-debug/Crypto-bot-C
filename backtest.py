@@ -11,7 +11,7 @@ class BacktestConfig:
 def _leg_return(entry: float, exit_price: float, direction: str, fraction: float, cfg: BacktestConfig) -> float:
     sign=1.0 if direction=="LONG" else -1.0
     adverse_exit=exit_price*(1-cfg.slippage_rate if direction=="LONG" else 1+cfg.slippage_rate)
-    return fraction*(sign*(adverse_exit-entry)/entry)-fraction*(2*cfg.fee_rate+2*cfg.slippage_rate)
+    return fraction*(sign*(adverse_exit-entry)/entry)-fraction*(2*cfg.fee_rate)
 
 def run_backtest(symbol: str, candles: pd.DataFrame, config: BacktestConfig | None=None):
     """Chronological replay: signal at completed close, fill next open, stop-first intrabar."""
@@ -28,7 +28,11 @@ def run_backtest(symbol: str, candles: pd.DataFrame, config: BacktestConfig | No
             if plan is None: continue
             raw_entry=float(candles.open.iloc[i+1])
             entry=raw_entry*(1+cfg.slippage_rate if signal.direction=="LONG" else 1-cfg.slippage_rate)
-            if (signal.direction=="LONG" and entry<=plan.stop_loss) or (signal.direction=="SHORT" and entry>=plan.stop_loss):
+            if (signal.direction=="LONG" and (entry<=plan.stop_loss or entry>=plan.target_1)) or (signal.direction=="SHORT" and (entry>=plan.stop_loss or entry<=plan.target_1)):
+                continue
+            actual_risk=abs(entry-plan.stop_loss)
+            actual_reward=abs(plan.target_1-entry)
+            if actual_risk<=0 or actual_reward/actual_risk<1.5:
                 continue
             remaining=1.0
             t1_done=False
