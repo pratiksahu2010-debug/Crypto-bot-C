@@ -153,7 +153,7 @@ def evaluate_prepared_symbol(symbol: str, df: pd.DataFrame) -> list[EngineResult
             if _vwap_ema_confirmation(row,direction):
                 components["vwap_or_ema9_confirmation"]=settings.supporting_evidence_points
             out.append(_result("C2",symbol,direction,row,f"equal-pivot sweep and reclaim within {settings.c2_reclaim_bars} completed candles",plan,score_components=components,
-                level=level,pivots=[a,b],sweep_bar=int(sweep_time),overshoot_atr=overshoot/row.atr14))
+                level=level,pivots=[a,b],sweep_bar=int(sweep_time),sweep_extreme=extreme,overshoot_atr=overshoot/row.atr14,sweep_rvol=sweep_rvol))
     # C3: breakout close must be outside the 20 bars BEFORE the breakout candle.
     lower_j=max(settings.c3_range_lookback,i-settings.c3_reentry_bars)
     for j in range(i-1,lower_j-1,-1):
