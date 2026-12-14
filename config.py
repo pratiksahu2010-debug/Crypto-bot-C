@@ -77,6 +77,8 @@ class Settings(BaseSettings):
             raise ValueError("bar windows and time stop must be positive")
         if self.max_stop_atr <= 0 or self.min_reward_risk <= 0 or self.stop_buffer_atr < 0:
             raise ValueError("trade-management ATR/RR settings are invalid")
+        if self.rvol_lookback_days < 3:
+            raise ValueError("RVOL_LOOKBACK_DAYS must be at least 3")
         if self.c2_lookback_bars < 2 or self.c3_range_lookback < 2:
             raise ValueError("lookback settings are too small")
         if not 0 <= self.c1_min_wick_ratio <= 1:
