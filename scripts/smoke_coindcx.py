@@ -1,4 +1,6 @@
-"""Public CoinDCX REST + futures Socket.IO smoke test; no private keys or orders."""
+"""Public CoinDCX REST + futures Socket.IO smoke test; no private keys or orders.
+This script intentionally distinguishes a successful channel join from observing a live update.
+"""
 import argparse
 import asyncio
 import socketio
